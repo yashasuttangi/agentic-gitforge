@@ -1,0 +1,30 @@
+{
+  "description": "Synthetic 4-call session: agent reads orders.py, then a 5-line view of calculate_tax, then edits place_order. CartItem.line_total is mentioned by name only, so it must NOT appear.",
+  "repo": "../../sample_repo",
+  "calls": [
+    [],
+    [
+      "shop/orders.py::Order",
+      "shop/orders.py::Order.total",
+      "shop/orders.py::OrderStatus",
+      "shop/orders.py::cancel_order",
+      "shop/orders.py::place_order"
+    ],
+    [
+      "shop/orders.py::Order",
+      "shop/orders.py::Order.total",
+      "shop/orders.py::OrderStatus",
+      "shop/orders.py::cancel_order",
+      "shop/orders.py::place_order",
+      "shop/pricing.py::calculate_tax"
+    ],
+    [
+      "shop/orders.py::Order",
+      "shop/orders.py::Order.total",
+      "shop/orders.py::OrderStatus",
+      "shop/orders.py::cancel_order",
+      "shop/orders.py::place_order",
+      "shop/pricing.py::calculate_tax"
+    ]
+  ]
+}
