@@ -12,6 +12,8 @@ dependencies = [
     "rich>=13",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
+    "watchdog>=4",
+    "pyyaml>=6",
 ]
 
 [project.scripts]
@@ -24,6 +26,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "pre-commit>=3.8",
+    "types-pyyaml>=6.0",
 ]
 
 [build-system]
