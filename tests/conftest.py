@@ -1,5 +1,7 @@
 """Shared test fixtures."""
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -33,3 +35,31 @@ def read_sample(relative: str) -> str:
 def numbered(text: str) -> str:
     """Render ``text`` like ``cat -n``, as agent file-view tools do."""
     return "\n".join(f"{i:6}\t{line}" for i, line in enumerate(text.splitlines(), start=1))
+
+
+def git(cwd: Path, *args: str) -> str:
+    """Run git with a fixed test identity (CI machines have none configured)."""
+    result = subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+        cwd=cwd, capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path) -> Path:
+    """A fresh git repo on ``main`` containing a copy of the sample repo."""
+    repo = tmp_path / "shop"
+    shutil.copytree(
+        SAMPLE_REPO, repo, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache")
+    )
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "initial")
+    return repo
+
+
+def edit_file(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text, f"{old!r} not in {path}"
+    path.write_text(text.replace(old, new, 1))

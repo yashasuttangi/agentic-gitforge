@@ -1,0 +1,49 @@
+"""Thin wrapper over the git CLI (DEVELOPMENT.md §4: git via subprocess)."""
+
+import subprocess
+from pathlib import Path
+
+
+class GitError(RuntimeError):
+    pass
+
+
+class Git:
+    """Runs git commands in one working directory (a repo or a worktree)."""
+
+    def __init__(self, cwd: Path) -> None:
+        self.cwd = cwd
+
+    def run(self, *args: str, check: bool = True) -> str:
+        """Run ``git <args>`` and return stdout (trailing newline stripped)."""
+        result = subprocess.run(
+            ["git", *args], cwd=self.cwd, capture_output=True, text=True, check=False
+        )
+        if check and result.returncode != 0:
+            raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+        return result.stdout.rstrip("\n")
+
+    def rev_parse(self, ref: str) -> str:
+        return self.run("rev-parse", "--verify", f"{ref}^{{commit}}")
+
+    def show_file(self, commit: str, path: str) -> bytes | None:
+        """Contents of ``path`` at ``commit``, or ``None`` if it does not exist there."""
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{path}"], cwd=self.cwd, capture_output=True, check=False
+        )
+        return result.stdout if result.returncode == 0 else None
+
+    def changed_files(self, old: str, new: str) -> list[str]:
+        """Paths that differ between two commits."""
+        output = self.run("diff", "--name-only", "--no-renames", old, new)
+        return [line for line in output.splitlines() if line]
+
+    def dirty_files(self, base: str) -> list[str]:
+        """Paths in the working tree that differ from ``base``, including untracked files."""
+        changed = self.run("diff", "--name-only", "--no-renames", base).splitlines()
+        untracked = self.run("ls-files", "--others", "--exclude-standard").splitlines()
+        return sorted({p for p in [*changed, *untracked] if p})
+
+    def git_dir(self) -> Path:
+        """The repository's common git directory (shared by all worktrees)."""
+        return (self.cwd / self.run("rev-parse", "--git-common-dir")).resolve()
