@@ -1,0 +1,124 @@
+"""Typed engine events. Every state change worth showing or storing is one of these.
+
+Versions are entity content hashes; ``None`` means the entity does not exist
+(added = old is None, deleted = new is None).
+"""
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Event:
+    ts: str = field(default_factory=_now)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunStarted(Event):
+    run_id: str
+    repo: str
+    target_branch: str
+    base_commit: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class AgentStarted(Event):
+    run_id: str
+    agent_id: str
+    role: str
+    worktree: str
+    branch: str
+    base_commit: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class AgentExited(Event):
+    agent_id: str
+    returncode: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelCallPerceived(Event):
+    """The context set of one model call, computed before the call is forwarded."""
+
+    agent_id: str
+    call_id: str
+    context: dict[str, str]  # entity id -> version seen
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelCallLogged(Event):
+    agent_id: str
+    call_id: str
+    log_path: str
+    status_code: int
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class EntityChanged(Event):
+    """An entity in an agent's worktree differs from (or returned to) its base version."""
+
+    agent_id: str
+    entity_id: str
+    base_version: str | None
+    new_version: str | None
+
+    @property
+    def reverted(self) -> bool:
+        return self.base_version == self.new_version
+
+
+@dataclass(frozen=True, kw_only=True)
+class MainUpdated(Event):
+    old_commit: str
+    new_commit: str
+    changed: dict[str, str | None]  # entity id -> new version on main
+
+
+class StalenessKind(StrEnum):
+    PREDICTED = "predicted"  # phase 3: another agent claims the entity
+    PENDING = "pending"  # another agent's worktree has a different version
+    CONFIRMED = "confirmed"  # main has a different version
+
+
+@dataclass(frozen=True, kw_only=True)
+class StalenessDetected(Event):
+    kind: StalenessKind
+    agent_id: str
+    entity_id: str
+    seen_version: str
+    new_version: str | None
+    cause_agent_id: str | None  # None when the cause is main
+
+
+@dataclass(frozen=True, kw_only=True)
+class NoticeDelivered(Event):
+    agent_id: str
+    call_id: str
+    kind: StalenessKind
+    entity_id: str
+    new_version: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class NoticeDropped(Event):
+    agent_id: str
+    kind: StalenessKind
+    entity_id: str
+    new_version: str | None
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class EngineError(Event):
+    """A component failed. Logged instead of crashing the run (no silent failures)."""
+
+    source: str
+    message: str
