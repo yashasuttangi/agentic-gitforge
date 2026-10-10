@@ -1,13 +1,25 @@
-"""Worktrees and change tracking against real git repos."""
+"""Worktrees, change tracking and watching against real git repos."""
 
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from gitforge.workspace.git import Git
 from gitforge.workspace.tracker import ChangeTracker
+from gitforge.workspace.watcher import BranchMonitor, WorktreeWatcher
 from gitforge.workspace.worktrees import EXCLUDE_ENTRY, WorktreeManager, remove_all_worktrees
 from tests.conftest import edit_file, git
 
 PRICING = "shop/pricing.py"
+
+
+def wait_until(condition: Callable[[], bool], timeout_s: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
 
 
 def test_create_and_remove_worktrees(git_repo: Path) -> None:
@@ -55,3 +67,29 @@ def test_tracker_reports_change_revert_add_delete(git_repo: Path) -> None:
         "shop/discounts.py::validate_coupon",
         "shop/discounts.py::best_coupon",
     }
+
+
+def test_watcher_reports_python_file_changes(git_repo: Path) -> None:
+    seen: list[str] = []
+    watcher = WorktreeWatcher(git_repo, seen.append, debounce_s=0.05)
+    watcher.start()
+    try:
+        edit_file(git_repo / PRICING, "gross =", "gross  =")
+        (git_repo / "notes.txt").write_text("ignored")
+        assert wait_until(lambda: PRICING in seen)
+    finally:
+        watcher.stop()
+    assert "notes.txt" not in seen
+
+
+def test_branch_monitor_detects_new_commits(git_repo: Path) -> None:
+    moves: list[tuple[str, str]] = []
+    monitor = BranchMonitor(git_repo, "main", lambda old, new: moves.append((old, new)))
+    before = monitor.head
+    monitor.poll()
+    assert moves == []
+
+    edit_file(git_repo / PRICING, "gross =", "gross  =")
+    git(git_repo, "commit", "-qam", "tweak")
+    monitor.poll()
+    assert moves == [(before, Git(git_repo).rev_parse("main"))]
