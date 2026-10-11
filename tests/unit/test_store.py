@@ -1,0 +1,77 @@
+from gitforge.events.bus import EventBus
+from gitforge.events.models import (
+    AgentStarted,
+    EntityChanged,
+    ModelCallLogged,
+    ModelCallPerceived,
+    NoticeDelivered,
+    NoticeDropped,
+    RunStarted,
+    StalenessDetected,
+    StalenessKind,
+)
+from gitforge.store.db import Database
+from gitforge.store.models import MIGRATIONS
+from gitforge.store.recorder import Recorder
+
+
+def _setup() -> tuple[Database, EventBus]:
+    db = Database(":memory:")
+    bus = EventBus()
+    Recorder(db, "r1").attach(bus)
+    bus.publish(RunStarted(run_id="r1", repo="/repo", target_branch="main", base_commit="c0"))
+    return db, bus
+
+
+def _stale(bus: EventBus, new: str) -> None:
+    bus.publish(
+        StalenessDetected(
+            kind=StalenessKind.PENDING, agent_id="A", entity_id="e", seen_version="v1",
+            new_version=new, cause_agent_id="B",
+        )
+    )  # fmt: skip
+
+
+def test_migrations_applied() -> None:
+    assert Database(":memory:").schema_version == len(MIGRATIONS)
+
+
+def test_records_run_agents_calls_and_changes() -> None:
+    db, bus = _setup()
+    bus.publish(
+        AgentStarted(run_id="r1", agent_id="A", role="dev", worktree="/w", branch="b",
+                     base_commit="c0")
+    )  # fmt: skip
+    bus.publish(ModelCallPerceived(agent_id="A", call_id="c1", context={"e": "v1", "f": "v9"}))
+    bus.publish(
+        ModelCallLogged(agent_id="A", call_id="c1", log_path="/l.jsonl", status_code=200,
+                        input_tokens=10, output_tokens=2)
+    )  # fmt: skip
+    bus.publish(EntityChanged(agent_id="A", entity_id="e", base_version="v1", new_version="v2"))
+
+    assert db.query("SELECT status FROM agents")[0][0] == "running"
+    assert db.query("SELECT tokens_in, tokens_out FROM model_calls")[0][:] == (10, 2)
+    assert db.query("SELECT COUNT(*) FROM context_entities WHERE call_id = 'c1'")[0][0] == 2
+    assert db.query("SELECT new_version FROM changes")[0][0] == "v2"
+
+
+def test_staleness_delivery_and_drop() -> None:
+    db, bus = _setup()
+    _stale(bus, "v2")
+    _stale(bus, "v3")
+    bus.publish(
+        NoticeDelivered(agent_id="A", call_id="c2", kind=StalenessKind.PENDING, entity_id="e",
+                        new_version="v2")
+    )  # fmt: skip
+    bus.publish(
+        NoticeDropped(agent_id="A", kind=StalenessKind.PENDING, entity_id="e", new_version="v3",
+                      reason="cause no longer holds")
+    )  # fmt: skip
+    rows = db.query(
+        "SELECT new_version, notified, notified_call_id, dropped_reason FROM staleness_events"
+        " ORDER BY id"
+    )
+    assert [tuple(r) for r in rows] == [
+        ("v2", 1, "c2", None),
+        ("v3", 0, None, "cause no longer holds"),
+    ]

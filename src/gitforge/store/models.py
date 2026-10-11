@@ -1,0 +1,79 @@
+"""Table definitions as ordered migrations. Append new migrations; never edit old ones.
+
+Differences from the DEVELOPMENT.md §6 sketch (docs/decisions/0006-runs-and-worktrees.md):
+rows carry a ``run_id`` because agent ids repeat across runs, and ``model_calls`` points at
+its JSONL ``log_path`` (request and response live in the same record). Tables for later
+phases (claims, merges, tasks) arrive with their own migrations.
+"""
+
+MIGRATIONS: list[str] = [
+    # 1: phase 2, runs, agents, model calls, context sets, changes, staleness
+    """
+    CREATE TABLE runs (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        target_branch TEXT NOT NULL,
+        base_commit TEXT NOT NULL,
+        ts TEXT NOT NULL
+    );
+    CREATE TABLE agents (
+        run_id TEXT NOT NULL REFERENCES runs(id),
+        id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        worktree_path TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        base_commit TEXT NOT NULL,
+        status TEXT NOT NULL,
+        returncode INTEGER,
+        PRIMARY KEY (run_id, id)
+    );
+    CREATE TABLE model_calls (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        log_path TEXT NOT NULL,
+        status_code INTEGER NOT NULL,
+        tokens_in INTEGER NOT NULL,
+        tokens_out INTEGER NOT NULL,
+        cost REAL
+    );
+    CREATE TABLE context_entities (
+        call_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        PRIMARY KEY (call_id, entity_id)
+    );
+    CREATE TABLE changes (
+        id INTEGER PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        old_version TEXT,
+        new_version TEXT,
+        ts TEXT NOT NULL
+    );
+    CREATE TABLE staleness_events (
+        id INTEGER PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        seen_version TEXT NOT NULL,
+        new_version TEXT,
+        cause_agent_id TEXT,
+        ts TEXT NOT NULL,
+        notified INTEGER NOT NULL DEFAULT 0,
+        notified_call_id TEXT,
+        dropped_reason TEXT
+    );
+    CREATE TABLE engine_errors (
+        id INTEGER PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        message TEXT NOT NULL,
+        ts TEXT NOT NULL
+    );
+    CREATE INDEX idx_staleness_agent ON staleness_events (run_id, agent_id, entity_id);
+    """,
+]
