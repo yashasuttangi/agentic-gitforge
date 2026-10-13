@@ -1,0 +1,50 @@
+from pathlib import Path
+
+import pytest
+
+from gitforge.config import ConfigError, load_run_config, parse_run_config
+
+
+def test_load_run_file(tmp_path: Path) -> None:
+    run_file = tmp_path / "run.yaml"
+    run_file.write_text(
+        """
+repo: ../shop
+proxy: {port: 9000, upstream: fake}
+agents:
+  - id: dev-1
+    preset: claude-code
+    model: claude-haiku-5-5
+    task: Add a bulk discount.
+  - id: bot-1
+    script: scripts/bot.yaml
+    env: {FOO: 1}
+"""
+    )
+    config = load_run_config(run_file)
+    assert config.repo == (tmp_path / "../shop").resolve()
+    assert config.target_branch == "main"
+    assert (config.proxy.port, config.proxy.upstream_url) == (9000, "fake")
+    dev, bot = config.agents
+    assert (dev.preset, dev.model, dev.role) == ("claude-code", "claude-haiku-5-5", "dev")
+    assert bot.script == tmp_path / "scripts/bot.yaml"
+    assert bot.env == {"FOO": "1"}
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"agents": [{"id": "a", "task": "t", "preset": "p"}]}, "'repo' is required"),
+        ({"repo": ".", "agents": []}, "non-empty list"),
+        ({"repo": ".", "agents": [{"id": "a b", "task": "t", "preset": "p"}]}, "invalid agent id"),
+        ({"repo": ".", "agents": [{"id": "a", "task": "t"}]}, "exactly one of"),
+        ({"repo": ".", "agents": [{"id": "a", "preset": "p"}]}, "'task' is required"),
+        ({"repo": ".", "agents": [{"id": "a", "task": "t", "command": "x"}]}, "list of strings"),
+        ({"repo": ".", "agents": [{"id": "a", "task": "t", "preset": "p"}] * 2}, "unique"),
+        ({"repo": ".", "colour": 1, "agents": [{"id": "a", "task": "t", "preset": "p"}]},
+         "unknown keys"),
+    ],
+)  # fmt: skip
+def test_invalid_run_files(data: dict[str, object], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse_run_config(data, base_dir=Path("."))
