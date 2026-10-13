@@ -35,6 +35,22 @@ class AnthropicAdapter:
         _update_usage(usage, response.get("usage"))
         return usage
 
+    def inject_text(self, request: JSON, text: str) -> JSON:
+        """Append ``text`` as a text block to the last user message."""
+        messages = list(request.get("messages", []))
+        for i in range(len(messages) - 1, -1, -1):
+            message = messages[i]
+            if isinstance(message, dict) and message.get("role") == "user":
+                content = message.get("content")
+                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else []
+                if isinstance(content, list):
+                    blocks = list(content)
+                blocks.append({"type": "text", "text": text})
+                messages[i] = {**message, "content": blocks}
+                return {**request, "messages": messages}
+        log.warning("no user message to inject into; notice not added")
+        return request
+
     def stream_accumulator(self) -> "AnthropicStreamAccumulator":
         return AnthropicStreamAccumulator()
 

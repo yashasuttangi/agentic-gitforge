@@ -29,6 +29,7 @@ class CallRecord:
     request: JSON | None
     response: JSON | None
     error: str | None = None
+    injected: str | None = None  # notice text added to the request before forwarding
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     ts: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 

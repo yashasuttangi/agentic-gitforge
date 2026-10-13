@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 from gitforge.proxy.providers.anthropic import AnthropicAdapter
 from gitforge.proxy.providers.base import Usage
@@ -115,3 +116,24 @@ def test_stream_accumulator_without_message_start() -> None:
     message, usage = adapter.stream_accumulator().result()
     assert message is None
     assert usage == Usage()
+
+
+def test_inject_text_appends_to_last_user_message() -> None:
+    tool_result = {"type": "tool_result", "tool_use_id": "t", "content": "r"}
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+        {"role": "user", "content": [tool_result]},
+    ]
+    injected = adapter.inject_text({"messages": messages}, "NOTICE")
+    assert injected["messages"][2]["content"][-1] == {"type": "text", "text": "NOTICE"}
+    assert injected["messages"][:2] == messages[:2]
+    assert messages[2]["content"] == [tool_result]  # original not mutated
+
+
+def test_inject_text_converts_string_content() -> None:
+    injected = adapter.inject_text({"messages": [{"role": "user", "content": "hi"}]}, "N")
+    assert injected["messages"][0]["content"] == [
+        {"type": "text", "text": "hi"},
+        {"type": "text", "text": "N"},
+    ]

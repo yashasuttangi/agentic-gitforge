@@ -39,4 +39,12 @@ class ProviderAdapter(Protocol):
         """Token usage of a non-streamed response body."""
         ...
 
+    def inject_text(self, request: JSON, text: str) -> JSON:
+        """A copy of ``request`` with ``text`` added where the model reads it next.
+
+        Must leave earlier content untouched so prompt caching keeps working
+        (docs/decisions/0005-notice-injection.md).
+        """
+        ...
+
     def stream_accumulator(self) -> StreamAccumulator: ...

@@ -8,29 +8,33 @@ Agent identity comes from an optional URL prefix (docs/decisions/0002-agent-iden
 
     http://127.0.0.1:8787/agents/<agent_id>   -> calls logged under <agent_id>
     http://127.0.0.1:8787                     -> calls logged under "default"
+
+Optional :class:`ProxyHooks` let the engine see each model call before it is forwarded
+(perception, notice injection) and after it completes (bookkeeping).
 """
 
 import json
 import logging
-import re
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import anyio
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from gitforge.config import ProxySettings
+from gitforge.config import AGENT_ID_PATTERN, ProxySettings
 from gitforge.proxy.calllog import CallLogWriter, CallRecord
+from gitforge.proxy.hooks import ProxyHooks
 from gitforge.proxy.providers import get_adapter
 from gitforge.proxy.providers.base import JSON, ProviderAdapter, Usage
 
 log = logging.getLogger(__name__)
 
 DEFAULT_AGENT_ID = "default"
-_AGENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # Builds the log record for the current request once the response outcome is known.
 RecordFactory = Callable[[int, bool, Usage, JSON | None, str | None], CallRecord]
 
@@ -50,6 +54,7 @@ def create_app(
     settings: ProxySettings,
     transport: httpx.AsyncBaseTransport | None = None,
     writer: CallLogWriter | None = None,
+    hooks: ProxyHooks | None = None,
 ) -> FastAPI:
     """Build the proxy app. ``transport`` lets tests replace the real upstream."""
     adapter = get_adapter(settings.provider)
@@ -66,12 +71,20 @@ def create_app(
     app.state.writer = writer
 
     async def forward(request: Request, agent_id: str, path: str) -> Response:
-        if not _AGENT_ID.match(agent_id):
+        if not AGENT_ID_PATTERN.match(agent_id):
             raise HTTPException(status_code=400, detail=f"invalid agent id: {agent_id!r}")
         path = "/" + path.lstrip("/")
         body = await request.body()
         is_model_call = adapter.is_model_call(request.method, path)
         started = time.monotonic()
+        call_id = uuid.uuid4().hex
+        request_json = _parse_json(body)
+
+        injected: str | None = None
+        if is_model_call and hooks is not None and request_json is not None:
+            injected = await _before_forward(hooks, agent_id, call_id, request_json)
+            if injected:
+                body = json.dumps(adapter.inject_text(request_json, injected)).encode()
 
         def record(
             status: int, stream: bool, usage: Usage, response: JSON | None, error: str | None
@@ -85,9 +98,11 @@ def create_app(
                 stream=stream,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 usage=usage,
-                request=_parse_json(body),
+                request=request_json,  # as sent by the agent; see ``injected``
                 response=response,
                 error=error,
+                injected=injected,
+                id=call_id,
             )
 
         upstream_request = client.build_request(
@@ -102,7 +117,7 @@ def create_app(
         except httpx.HTTPError as exc:
             log.warning("upstream request failed: %s", exc)
             if is_model_call:
-                await _write(writer, record(502, False, Usage(), None, repr(exc)))
+                await _complete(writer, hooks, record(502, False, Usage(), None, repr(exc)))
             return JSONResponse(
                 status_code=502,
                 content={"type": "error", "error": {"type": "proxy_error", "message": str(exc)}},
@@ -117,11 +132,11 @@ def create_app(
             if is_model_call:
                 response_json = _parse_json(content)
                 usage = adapter.usage_from_response(response_json) if response_json else Usage()
-                await _write(writer, record(status, False, usage, response_json, None))
+                await _complete(writer, hooks, record(status, False, usage, response_json, None))
             return Response(content=content, status_code=status, headers=headers)
 
         return StreamingResponse(
-            _relay_stream(upstream_response, adapter, is_model_call, writer, record),
+            _relay_stream(upstream_response, adapter, is_model_call, writer, hooks, record),
             status_code=status,
             headers=headers,
         )
@@ -142,6 +157,7 @@ async def _relay_stream(
     adapter: ProviderAdapter,
     is_model_call: bool,
     writer: CallLogWriter,
+    hooks: ProxyHooks | None,
     record: RecordFactory,
 ) -> AsyncIterator[bytes]:
     """Yield upstream chunks to the agent unchanged while accumulating them for the log."""
@@ -160,15 +176,32 @@ async def _relay_stream(
         if is_model_call:
             response, usage = accumulator.result()
             status = upstream_response.status_code
-            await _write(writer, record(status, True, usage, response, error))
+            await _complete(writer, hooks, record(status, True, usage, response, error))
 
 
-async def _write(writer: CallLogWriter, record: CallRecord) -> None:
-    """Write a record without blocking the event loop. Never fails the agent's request."""
+async def _before_forward(
+    hooks: ProxyHooks, agent_id: str, call_id: str, request: JSON
+) -> str | None:
+    """Run the pre-forward hook off the event loop. A failing hook never blocks the call."""
     try:
-        await anyio.to_thread.run_sync(writer.write, record)
+        return await anyio.to_thread.run_sync(hooks.before_forward, agent_id, call_id, request)
+    except Exception:
+        log.exception("before_forward hook failed for agent %s", agent_id)
+        return None
+
+
+async def _complete(writer: CallLogWriter, hooks: ProxyHooks | None, record: CallRecord) -> None:
+    """Log a finished call and notify hooks. Never fails the agent's request."""
+    path: Path | None = None
+    try:
+        path = await anyio.to_thread.run_sync(writer.write, record)
     except Exception:
         log.exception("failed to write call log for agent %s", record.agent_id)
+    if hooks is not None:
+        try:
+            await anyio.to_thread.run_sync(hooks.after_call, record, path)
+        except Exception:
+            log.exception("after_call hook failed for agent %s", record.agent_id)
 
 
 def _parse_json(content: bytes) -> JSON | None:

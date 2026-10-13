@@ -126,3 +126,51 @@ def test_upstream_failure_returns_502_and_is_logged(writer: CallLogWriter) -> No
     [record] = _logged(writer, "dev-1")
     assert record.status_code == 502
     assert record.error is not None
+
+
+class InjectingHooks:
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, str]] = []
+        self.completed: list[CallRecord] = []
+
+    def before_forward(self, agent_id: str, call_id: str, request: dict[str, object]) -> str:
+        self.seen.append((agent_id, call_id))
+        return "NOTICE TEXT"
+
+    def after_call(self, record: CallRecord, log_path: Path | None) -> None:
+        self.completed.append(record)
+
+
+def test_hooks_inject_text_and_see_completion(
+    upstream: FakeUpstream, writer: CallLogWriter
+) -> None:
+    hooks = InjectingHooks()
+    settings = ProxySettings(upstream_url="https://upstream.test")
+    app = create_app(settings, transport=httpx.MockTransport(upstream), writer=writer, hooks=hooks)
+    with TestClient(app) as test_client:
+        test_client.post("/agents/dev-1/v1/messages", json=REQUEST)
+        test_client.post("/agents/dev-1/v1/messages/count_tokens", json=REQUEST)
+
+    sent = json.loads(upstream.requests[0].content)
+    assert sent["messages"][-1]["content"][-1] == {"type": "text", "text": "NOTICE TEXT"}
+    assert len(hooks.seen) == 1  # count_tokens is not a model call
+
+    [record] = _logged(writer, "dev-1")
+    assert record.request == REQUEST  # logged as the agent sent it
+    assert record.injected == "NOTICE TEXT"
+    assert record.id == hooks.seen[0][1] == hooks.completed[0].id
+
+
+def test_failing_hook_does_not_block_the_call(
+    upstream: FakeUpstream, writer: CallLogWriter
+) -> None:
+    class Broken(InjectingHooks):
+        def before_forward(self, agent_id: str, call_id: str, request: dict[str, object]) -> str:
+            raise RuntimeError("hook bug")
+
+    app = create_app(
+        ProxySettings(), transport=httpx.MockTransport(upstream), writer=writer, hooks=Broken()
+    )
+    with TestClient(app) as test_client:
+        assert test_client.post("/agents/dev-1/v1/messages", json=REQUEST).status_code == 200
+    assert json.loads(upstream.requests[0].content) == REQUEST
