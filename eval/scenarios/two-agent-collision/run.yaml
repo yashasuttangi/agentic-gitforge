@@ -1,0 +1,18 @@
+# Two scripted agents collide on shop/pricing.py::calculate_price, at $0 (fake upstream).
+#
+#   dev-1 reads pricing.py, then waits.
+#   dev-2 edits calculate_price in its own worktree.
+#   dev-1's next model call carries a staleness notice with the entity diff.
+#
+# Usage (from a git copy of tests/fixtures/sample_repo, see README):
+#   gitforge run eval/scenarios/two-agent-collision/run.yaml
+repo: ../../../../shop
+target_branch: main
+proxy:
+  port: 8787
+  upstream: fake
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+  - id: dev-2
+    script: dev-2.yaml

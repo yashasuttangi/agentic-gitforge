@@ -1,0 +1,298 @@
+"""Wires the engine together for one ``gitforge run``.
+
+worktrees ──► watchers ──► tracker ──► staleness engine ◄── branch monitor (target branch)
+                     └──► perception (per-agent index)        ▲
+agents ──► proxy ──► StalenessHook: perceive ─► engine ─► inject notices
+every component ──► event bus ──► SQLite recorder
+"""
+
+import asyncio
+import functools
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import uvicorn
+from fastapi import FastAPI
+
+from gitforge.agents.presets import build_command
+from gitforge.agents.runner import AgentProcess, AgentRunner
+from gitforge.config import FAKE_UPSTREAM, STATE_DIR, ProxySettings, RunConfig
+from gitforge.entities.parser import parse_source
+from gitforge.entities.versions import VersionStore
+from gitforge.events.bus import EventBus, EventCollector
+from gitforge.events.models import (
+    AgentExited,
+    AgentStarted,
+    EngineError,
+    EntityChanged,
+    MainUpdated,
+    ModelCallLogged,
+    NoticeDelivered,
+    NoticeDropped,
+    RunStarted,
+    StalenessDetected,
+)
+from gitforge.perception.service import PerceptionService
+from gitforge.proxy.app import create_app
+from gitforge.proxy.calllog import CallLogWriter
+from gitforge.proxy.fake_upstream import FAKE_UPSTREAM_URL, fake_upstream_transport
+from gitforge.proxy.inject import StalenessHook
+from gitforge.proxy.providers import get_adapter
+from gitforge.staleness.engine import StalenessEngine
+from gitforge.store.db import Database, default_db_path
+from gitforge.store.recorder import Recorder
+from gitforge.workspace.git import Git
+from gitforge.workspace.tracker import ChangeTracker, EntityChange, is_tracked_source
+from gitforge.workspace.watcher import BranchMonitor, WorktreeWatcher
+from gitforge.workspace.worktrees import Worktree, WorktreeManager
+
+log = logging.getLogger(__name__)
+
+
+def new_run_id() -> str:
+    return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    run_id: str
+    agent_returncodes: dict[str, int]
+    model_calls: int
+    changes: int
+    staleness_events: int
+    notices_delivered: int
+    notices_dropped: int
+    errors: int
+
+
+class Forge:
+    def __init__(self, config: RunConfig, run_id: str | None = None) -> None:
+        self.config = config
+        self.run_id = run_id or new_run_id()
+        self.repo = config.repo
+        self.state_dir = self.repo / STATE_DIR
+        self.run_dir = self.state_dir / "runs" / self.run_id
+
+        self.bus = EventBus()
+        self.collector = EventCollector(self.bus)
+        self.db = Database(default_db_path(self.repo))
+        Recorder(self.db, self.run_id).attach(self.bus)
+
+        self.versions = VersionStore()
+        self.perception = PerceptionService(config.perception, self.versions)
+        self.tracker = ChangeTracker(self.versions)
+        self.engine = StalenessEngine(self.bus)
+        self.worktrees = WorktreeManager(self.repo, self.run_id)
+        self.git = Git(self.repo)
+
+        self.agent_worktrees: dict[str, Worktree] = {}
+        self.watchers: list[WorktreeWatcher] = []
+        self.monitor: BranchMonitor | None = None
+        self.processes: dict[str, AgentProcess] = {}
+
+    # --- setup ----------------------------------------------------------------
+
+    def prepare(self) -> None:
+        """Create worktrees and indexes and start watching. No agents run yet."""
+        for agent in self.config.agents:
+            build_command(agent)  # fail fast on bad launch config, before touching git
+        base = self.git.rev_parse(self.config.target_branch)
+        self.bus.publish(
+            RunStarted(
+                run_id=self.run_id,
+                repo=str(self.repo),
+                target_branch=self.config.target_branch,
+                base_commit=base,
+            )
+        )
+        for agent in self.config.agents:
+            worktree = self.worktrees.create(agent.id, base)
+            self.agent_worktrees[agent.id] = worktree
+            self.perception.add_agent(agent.id, worktree.path)
+            self.tracker.add_agent(agent.id, worktree.path, worktree.base_commit)
+            self.engine.add_agent(agent.id)
+            on_change = functools.partial(self.on_file_changed, agent.id)
+            watcher = WorktreeWatcher(worktree.path, on_change)
+            watcher.start()
+            self.watchers.append(watcher)
+        self.monitor = BranchMonitor(self.repo, self.config.target_branch, self.on_main_commit)
+        self.monitor.start()
+
+    def build_proxy(self, transport: httpx.AsyncBaseTransport | None = None) -> uvicorn.Server:
+        proxy = self.config.proxy
+        app = self.build_app(transport)
+        config = uvicorn.Config(app, host=proxy.host, port=proxy.port, log_level="warning")
+        return uvicorn.Server(config)
+
+    def build_app(self, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+        """The proxy app with the staleness hook attached (call after :meth:`prepare`)."""
+        settings = self.config.proxy
+        upstream_url = settings.upstream_url
+        if upstream_url == FAKE_UPSTREAM:
+            upstream_url = FAKE_UPSTREAM_URL  # never contacted: the transport answers in-process
+            transport = transport or fake_upstream_transport()
+        proxy = ProxySettings(
+            upstream_url=upstream_url,
+            provider=settings.provider,
+            host=settings.host,
+            port=settings.port,
+            log_dir=self.state_dir / "logs",
+        )
+        hook = StalenessHook(
+            get_adapter(proxy.provider),
+            self.perception,
+            self.engine,
+            self.versions,
+            self.bus,
+            agent_ids=set(self.agent_worktrees),
+        )
+        return create_app(
+            proxy,
+            transport=transport,
+            writer=CallLogWriter(proxy.log_dir, session_id=self.run_id),
+            hooks=hook,
+        )
+
+    # --- event handlers (called from watcher / monitor threads) --------------
+
+    def on_file_changed(self, agent_id: str, file: str) -> None:
+        """A file in ``agent_id``'s worktree changed: update its index and its changes."""
+        try:
+            self.perception.update_file(agent_id, file)
+            self._apply_changes(self.tracker.update_file(agent_id, file))
+        except Exception as exc:
+            log.exception("failed to process %s for %s", file, agent_id)
+            self.bus.publish(EngineError(source=f"watcher:{agent_id}", message=repr(exc)))
+
+    def on_main_commit(self, old: str, new: str) -> None:
+        """The target branch moved: record entity changes on it."""
+        try:
+            changed: dict[str, str | None] = {}
+            for file in filter(is_tracked_source, self.git.changed_files(old, new)):
+                before = self._versions_at(old, file)
+                after = self._versions_at(new, file)
+                for entity_id in sorted(before.keys() | after.keys()):
+                    if before.get(entity_id) != after.get(entity_id):
+                        changed[entity_id] = after.get(entity_id)
+                        self.engine.record_main_change(
+                            entity_id, before.get(entity_id), after.get(entity_id)
+                        )
+            self.bus.publish(MainUpdated(old_commit=old, new_commit=new, changed=changed))
+        except Exception as exc:
+            log.exception("failed to process target branch update %s..%s", old, new)
+            self.bus.publish(EngineError(source="branch-monitor", message=repr(exc)))
+
+    def sync(self) -> None:
+        """Process pending file events and rescan every worktree (catches missed events)."""
+        for watcher in self.watchers:
+            watcher.flush()
+        for agent_id in self.agent_worktrees:
+            for change in self.tracker.scan(agent_id):
+                self.perception.update_file(agent_id, change.file)
+                self._apply_changes([change])
+        if self.monitor is not None:
+            self.monitor.poll()
+
+    # --- running ----------------------------------------------------------------
+
+    def run(self) -> RunSummary:
+        """Prepare, serve the proxy, run every agent to completion, then shut down."""
+        return asyncio.run(self.run_async())
+
+    async def run_async(self, transport: httpx.AsyncBaseTransport | None = None) -> RunSummary:
+        self.prepare()
+        server = self.build_proxy(transport)
+        serve = asyncio.create_task(server.serve())
+        try:
+            while not server.started:
+                if serve.done():
+                    serve.result()  # re-raise startup errors (e.g. port in use)
+                    raise RuntimeError("proxy exited during startup")
+                await asyncio.sleep(0.05)
+            proxy = self.config.proxy
+            runner = AgentRunner(f"http://{proxy.host}:{proxy.port}", self.run_dir)
+            for agent in self.config.agents:
+                worktree = self.agent_worktrees[agent.id]
+                self.processes[agent.id] = runner.start(agent, worktree)
+                self.bus.publish(
+                    AgentStarted(
+                        run_id=self.run_id,
+                        agent_id=agent.id,
+                        role=agent.role,
+                        worktree=str(worktree.path),
+                        branch=worktree.branch,
+                        base_commit=worktree.base_commit,
+                    )
+                )
+            await self._wait_for_agents()
+        finally:
+            for process in self.processes.values():
+                process.terminate()
+            server.should_exit = True
+            await serve
+            self.shutdown()
+        return self.summary()
+
+    def shutdown(self) -> None:
+        """Stop watchers and the monitor after a final sync. Worktrees and branches are kept."""
+        self.sync()
+        for watcher in self.watchers:
+            watcher.stop()
+        if self.monitor is not None:
+            self.monitor.stop()
+        self.db.close()
+
+    def summary(self) -> RunSummary:
+        c = self.collector
+        return RunSummary(
+            run_id=self.run_id,
+            agent_returncodes={e.agent_id: e.returncode for e in c.of(AgentExited)},
+            model_calls=len(c.of(ModelCallLogged)),
+            changes=len(c.of(EntityChanged)),
+            staleness_events=len(c.of(StalenessDetected)),
+            notices_delivered=len(c.of(NoticeDelivered)),
+            notices_dropped=len(c.of(NoticeDropped)),
+            errors=len(c.of(EngineError)),
+        )
+
+    # --- internals --------------------------------------------------------------
+
+    async def _wait_for_agents(self) -> None:
+        running = dict(self.processes)
+        while running:
+            for agent_id, process in list(running.items()):
+                code = process.returncode
+                if code is not None:
+                    del running[agent_id]
+                    self.bus.publish(AgentExited(agent_id=agent_id, returncode=code))
+            await asyncio.sleep(0.1)
+
+    def _apply_changes(self, changes: list[EntityChange]) -> None:
+        for change in changes:
+            self.bus.publish(
+                EntityChanged(
+                    agent_id=change.agent_id,
+                    entity_id=change.entity_id,
+                    base_version=change.base_version,
+                    new_version=change.new_version,
+                )
+            )
+            self.engine.record_change(
+                change.agent_id, change.entity_id, change.base_version, change.new_version
+            )
+
+    def _versions_at(self, commit: str, file: str) -> dict[str, str]:
+        source = self.git.show_file(commit, file)
+        if source is None:
+            return {}
+        records = parse_source(source, file)
+        self.versions.add(records, source)
+        return {r.id: r.version for r in records}
+
+
+def run_log_path(repo: Path, run_id: str, agent_id: str) -> Path:
+    """Where an agent's proxied model calls are logged for a run."""
+    return repo / STATE_DIR / "logs" / agent_id / f"{run_id}.jsonl"

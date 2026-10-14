@@ -1,0 +1,7 @@
+steps:
+  - wait: dev-1-read
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity * 1.1  # new surcharge\n"
+  - signal: dev-2-edited

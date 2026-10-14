@@ -1,6 +1,7 @@
 """Command-line entry point: ``gitforge <command>``.
 
-Phase 1 commands: ``proxy`` (run the model proxy) and ``inspect`` (entities seen per call).
+Commands: ``run`` (agents + engine), ``proxy`` (standalone model proxy),
+``inspect`` (entities seen per call), ``clean`` (remove GitForge worktrees).
 """
 
 import json
@@ -12,7 +13,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from gitforge.config import PerceptionSettings, ProxySettings
+from gitforge.config import ConfigError, PerceptionSettings, ProxySettings, load_run_config
 from gitforge.perception.index import FingerprintIndex
 from gitforge.perception.matcher import LineMatcher
 from gitforge.perception.replay import CallContext, context_sets
@@ -28,6 +29,8 @@ _perception_defaults = PerceptionSettings()
 @app.callback()
 def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(message)s")
+    if not verbose:
+        logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per proxied request
 
 
 @app.command()
@@ -109,6 +112,50 @@ def _print_context(number: int, result: CallContext) -> None:
     for m in result.matches:
         table.add_row(m.entity.id, m.entity.kind, f"{m.hits}/{m.total} ({m.coverage:.0%})")
     console.print(table)
+
+
+@app.command()
+def run(
+    run_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="YAML run file.")],
+) -> None:
+    """Run agents in parallel worktrees with perception and staleness notices."""
+    from gitforge.forge import Forge
+
+    try:
+        config = load_run_config(run_file)
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc), param_hint="RUN_FILE") from exc
+    forge = Forge(config)
+    console.print(f"Run [bold]{forge.run_id}[/] on {config.repo} ({config.target_branch})")
+    proxy = config.proxy
+    console.print(f"Proxy: http://{proxy.host}:{proxy.port} -> {proxy.upstream_url}")
+    summary = forge.run()
+
+    table = Table(title=f"Run {summary.run_id}", title_justify="left")
+    table.add_column("Metric")
+    table.add_column("Value", justify="right")
+    for agent_id, code in summary.agent_returncodes.items():
+        table.add_row(f"agent {agent_id} exit code", str(code))
+    table.add_row("model calls", str(summary.model_calls))
+    table.add_row("entity changes", str(summary.changes))
+    table.add_row("staleness events", str(summary.staleness_events))
+    table.add_row("notices delivered", str(summary.notices_delivered))
+    table.add_row("notices dropped", str(summary.notices_dropped))
+    table.add_row("engine errors", str(summary.errors))
+    console.print(table)
+    console.print(f"Worktrees: {forge.worktrees.root}")
+    console.print(f"Agent output: {forge.run_dir}")
+
+
+@app.command()
+def clean(
+    repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),
+) -> None:
+    """Remove all GitForge worktrees in a repo. Agent branches are kept."""
+    from gitforge.workspace.worktrees import remove_all_worktrees
+
+    removed = remove_all_worktrees(repo)
+    console.print(f"Removed {len(removed)} worktree(s); branches gitforge/* are kept.")
 
 
 if __name__ == "__main__":
