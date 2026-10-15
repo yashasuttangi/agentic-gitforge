@@ -9,3 +9,6 @@ Number sequentially (`NNNN-short-title.md`). Supersede rather than rewrite old r
 | [0002](0002-agent-identity-via-url.md) | Agents are identified by a URL path prefix on the proxy |
 | [0003](0003-entity-granularity.md) | Entity granularity and line attribution |
 | [0004](0004-line-matching-rules.md) | Line-fingerprint matching rules and defaults |
+| [0005](0005-notice-injection.md) | Staleness notices go at the end of the last user message, once |
+| [0006](0006-runs-and-worktrees.md) | Runs, worktree layout, and run-scoped storage |
+| [0007](0007-staleness-rules.md) | How the staleness rules are evaluated |
