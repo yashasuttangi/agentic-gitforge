@@ -45,3 +45,11 @@ class EntityRecord:
 
 def make_entity_id(file: str, qualname: str) -> str:
     return f"{file}::{qualname}"
+
+
+def split_entity_id(entity_id: str) -> tuple[str, str]:
+    """``"shop/cart.py::Cart.add_item"`` -> ``("shop/cart.py", "Cart.add_item")``."""
+    file, sep, qualname = entity_id.partition("::")
+    if not sep or not file or not qualname:
+        raise ValueError(f"not an entity id: {entity_id!r}")
+    return file, qualname

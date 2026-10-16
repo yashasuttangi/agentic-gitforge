@@ -63,3 +63,8 @@ def edit_file(path: Path, old: str, new: str) -> None:
     text = path.read_text()
     assert old in text, f"{old!r} not in {path}"
     path.write_text(text.replace(old, new, 1))
+
+
+requires_weave = pytest.mark.skipif(
+    shutil.which("weave") is None, reason="Weave is not installed (brew install weave)"
+)
