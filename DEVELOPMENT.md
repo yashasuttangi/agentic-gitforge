@@ -25,7 +25,7 @@ Four layers, each answering one question:
 | Layer | Question | Mechanism |
 |---|---|---|
 | **Perception** | What has each model actually seen? | Local model proxy + line fingerprints + tree-sitter entity mapping |
-| **Intent** | What is each agent about to change? | Weave claims (via `weave-mcp`) |
+| **Intent** | What is each agent about to change? | Claims via GitForge's MCP endpoint, stored by Weave ([ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md)) |
 | **Merge** | How do parallel changes combine? | Weave merge driver; resolver agent for same-entity conflicts |
 | **Verification** | Does the merged result work? | Merge queue: merge one at a time, run tests (+ screenshots for UI), reject on failure |
 
@@ -58,7 +58,7 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 │        │            Perception (fingerprint index + matcher) ──► context sets per agent                           │
 │        │                                                                                                           │
 │        ├──► Workspace watcher (worktrees) ──► changed entities per agent                                          │
-│        ├──► Intent (Weave claims)          ──► claimed entities per agent                                         │
+│        ├──► Intent (MCP claims → Weave)    ──► claimed entities per agent                                         │
 │        │                                                                                                           │
 │        │            Staleness engine: context ∩ (claims ∪ changes) ──► predicted / detected events               │
 │        │                                                                                                           │
@@ -79,17 +79,19 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | Parsing | `py-tree-sitter` + Python grammar | Python repos only in v1 |
 | File watching | `watchdog` | One watcher per worktree |
 | Git | git CLI via `subprocess` | Worktrees, branches, merges |
-| Merge + claims | Weave CLI, `weave-mcp` | Pin a version; wrap behind our own interfaces |
-| Store | SQLite (`sqlite3` or SQLModel) | One file per project |
-| Agents | Aider or mini-swe-agent first | Must support a custom API base URL |
+| Merge + claims | Weave CLI 0.7.1 (Homebrew; MIT OR Apache-2.0) | Pinned; wrapped behind `Coordinator` / `MergeEngine`. Agents claim through GitForge's MCP endpoint, not `weave-mcp` directly |
+| Store | SQLite (`sqlite3`) | One file per project, append-only migrations |
+| Agents | Claude Code first (`claude -p`), any CLI via a command template | Must support a custom API base URL (`ANTHROPIC_BASE_URL`) and MCP |
 | UI verification | Playwright (Python), scikit-image | Phase 8 |
 | Dashboard | FastAPI WebSocket + HTML/TS, Cytoscape.js or D3 | Graph of agents ↔ entities |
 | Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
-| Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | |
+| Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | Run files are YAML (`PyYAML`) |
 
 ---
 
 ## 5. Repository layout
+
+Files marked *(later)* belong to phases not built yet; their packages exist as placeholders.
 
 ```
 gitforge/
@@ -97,52 +99,63 @@ gitforge/
 ├── README.md                   # user-facing quick start
 ├── pyproject.toml
 ├── src/gitforge/
-│   ├── cli.py                  # typer entry point: gitforge init / run / dashboard / eval
-│   ├── config.py               # project + agent role config loading
+│   ├── cli.py                  # typer entry point: init / run / proxy / inspect / claims / clean
+│   ├── config.py               # settings + YAML run file (agents, proxy, perception)
+│   ├── forge.py                # wires all layers together for one `gitforge run`
 │   ├── store/
 │   │   ├── db.py               # connection, migrations
-│   │   └── models.py           # table definitions
+│   │   ├── models.py           # table definitions (ordered migrations)
+│   │   └── recorder.py         # event bus -> SQLite
 │   ├── events/
-│   │   └── bus.py              # typed events, pub/sub
+│   │   ├── models.py           # typed event dataclasses
+│   │   └── bus.py              # thread-safe pub/sub
 │   ├── entities/
-│   │   └── parser.py           # tree-sitter: file -> entities with byte ranges
+│   │   ├── models.py           # Entity / EntityRecord
+│   │   ├── parser.py           # tree-sitter: file -> entities with byte ranges
+│   │   └── versions.py         # version hash -> source text (for diffs)
 │   ├── perception/
 │   │   ├── fingerprint.py      # line normalization + hashing (winnowing later)
 │   │   ├── index.py            # line-hash -> entity index, incremental updates
-│   │   └── matcher.py          # prompt -> entities in context
+│   │   ├── matcher.py          # prompt -> entities in context
+│   │   ├── service.py          # one index per agent worktree
+│   │   └── replay.py           # context sets from recorded logs
 │   ├── proxy/
-│   │   ├── app.py              # FastAPI proxy, request/response logging
-│   │   ├── providers/          # one adapter per API format
-│   │   └── inject.py           # add stale-context notices to outgoing requests
+│   │   ├── app.py              # FastAPI proxy, streaming pass-through
+│   │   ├── calllog.py          # JSONL call log
+│   │   ├── hooks.py            # before/after-call extension points
+│   │   ├── inject.py           # perceive calls, add stale-context notices
+│   │   ├── fake_upstream.py    # $0 model upstream for scripted runs
+│   │   └── providers/          # one adapter per API format (anthropic.py, sse.py)
 │   ├── workspace/
+│   │   ├── git.py              # git CLI wrapper
 │   │   ├── worktrees.py        # create/remove worktrees per agent
-│   │   ├── watcher.py          # file changes -> changed entities
+│   │   ├── tracker.py          # worktree vs base -> changed entities
+│   │   ├── watcher.py          # file events, target-branch polling
 │   │   └── diff.py             # entity-level diffs for notices
 │   ├── intent/
-│   │   ├── coordinator.py      # Coordinator protocol
-│   │   └── weave.py            # Weave-backed implementation
+│   │   ├── coordinator.py      # Coordinator protocol + in-memory fake
+│   │   ├── weave.py            # Weave-backed implementation
+│   │   ├── claims.py           # claim service: coordinator + events + engine
+│   │   └── mcp.py              # MCP endpoint agents use to claim entities
 │   ├── staleness/
-│   │   └── engine.py           # predicted / detected events
-│   ├── merge/
-│   │   ├── engine.py           # MergeEngine protocol + Weave implementation
-│   │   ├── queue.py            # one-at-a-time merge queue
-│   │   └── resolver.py         # resolver agent for same-entity conflicts
-│   ├── verify/
-│   │   ├── tests.py            # run target repo's tests
-│   │   └── screenshots.py      # Playwright before/after (phase 8)
+│   │   ├── engine.py           # predicted / pending / confirmed, dedup
+│   │   └── notices.py          # notice rendering
+│   ├── merge/                  # (later) engine.py, queue.py, resolver.py
+│   ├── verify/                 # (later) tests.py, screenshots.py
 │   ├── agents/
 │   │   ├── runner.py           # launch agents with proxy env + worktree
-│   │   └── roles/              # built-in role configs (YAML)
-│   └── dashboard/
-│       ├── server.py           # WebSocket event stream
-│       └── static/             # UI
+│   │   ├── presets.py          # built-in launchers (Claude Code)
+│   │   ├── scripted.py         # scripted fake agent for tests and demos
+│   │   └── roles/              # (later) built-in role configs (YAML)
+│   └── dashboard/              # (later) server.py, static/
 ├── eval/
-│   ├── scenarios/              # scripted collision scenarios
-│   ├── run.py
-│   └── analyze.py
+│   ├── scenarios/              # scripted collision scenarios (run files + agent scripts)
+│   ├── run.py                  # (later)
+│   └── analyze.py              # (later)
 ├── tests/
+│   ├── unit/ integration/ replay/ e2e/
 │   ├── fixtures/sample_repo/   # small Python repo used throughout development
-│   └── ...
+│   └── fixtures/sessions/      # recorded sessions + hand-checked context sets
 └── docs/
     ├── decisions/              # short architecture decision records
     └── blog/                   # drafts for each checkpoint post
@@ -161,7 +174,7 @@ The entities whose source appeared in an agent's **most recent** model request.
 Recomputed on every call, so entities that drop out of context (compaction, truncation) expire automatically.
 
 ### Claims
-Entities an agent has declared it will modify (via Weave).
+Entities an agent has declared it will modify. Agents claim through GitForge's MCP endpoint; claims are stored by Weave.
 
 ### Changes
 Entities whose version differs between an agent's worktree and the base commit it started from.
@@ -177,22 +190,36 @@ For agent **A** with entity **e** in its context at version **v**:
 | **Detected (confirmed)** | **e** has a different version on the main branch than **v** |
 
 On *pending* or *confirmed*, queue a notice for A's next model call containing the entity name and an entity-level diff.
-Deduplicate: notify once per (agent, entity, new version).
+On *predicted*, the notice names the claiming agent (there is no diff yet).
+Deduplicate: notify once per (agent, entity, new version); for *predicted*, once per (agent, entity, claiming agent).
+Queued notices are re-checked before delivery and dropped (with an event) if their cause no longer holds.
+Details: [ADR 0007](docs/decisions/0007-staleness-rules.md).
 
 ### Tables (SQLite)
 
+Built so far (rows carry `run_id`, since agent ids repeat across runs; [ADR 0006](docs/decisions/0006-runs-and-worktrees.md)):
+
 ```
-agents(id, role, worktree_path, base_commit, status)
-tasks(id, issue_id, agent_id, intent_text, status)
-entities(id, file, qualname, kind, start_byte, end_byte, version, commit)
-line_index(line_hash, entity_id)
-model_calls(id, agent_id, ts, request_path, response_path, tokens_in, tokens_out, cost)
+runs(id, repo, target_branch, base_commit, ts)
+agents(run_id, id, role, worktree_path, branch, base_commit, status, returncode)
+model_calls(id, run_id, agent_id, ts, log_path, status_code, tokens_in, tokens_out, cost)
 context_entities(call_id, entity_id, version)
-claims(agent_id, entity_id, ts, released_ts)
-changes(agent_id, entity_id, old_version, new_version, ts)
-staleness_events(id, kind, agent_id, entity_id, cause_agent_id, ts, notified)
-merges(id, agent_id, status, test_result, ts)
+changes(id, run_id, agent_id, entity_id, old_version, new_version, ts)
+staleness_events(id, run_id, kind, agent_id, entity_id, seen_version, new_version, cause_agent_id,
+                 ts, notified, notified_call_id, dropped_reason)
+claims(id, run_id, agent_id, entity_id, ts, released_ts)                   -- phase 3
+engine_errors(id, run_id, source, message, ts)
 ```
+
+Planned:
+
+```
+tasks(id, issue_id, agent_id, intent_text, status)                -- phase 7
+merges(id, agent_id, status, test_result, ts)                     -- phase 4
+```
+
+The fingerprint index (`entities`, `line_index` in the original sketch) stays in memory: it is
+rebuilt from worktrees in milliseconds and would otherwise need invalidation on every edit.
 
 Raw request/response bodies go to files under `.gitforge/logs/` (JSONL), not the database.
 These logs enable **free replay**: re-running perception on saved prompts without calling the model.
@@ -242,29 +269,32 @@ Provide fakes for each (`InMemoryCoordinator`, `GitMergeEngine`, etc.) so most t
 Each phase ends with a tagged release and a post-able checkpoint. Phases 1–6 are the engine; 7–9 are the forge shell.
 
 ### Phase 1 — Perception (weeks 1–3)
-- [ ] Proxy forwards requests for one API format, including streaming
-- [ ] Every request/response logged to JSONL with token counts
-- [ ] tree-sitter parser extracts entities with byte ranges from the sample repo
-- [ ] Line fingerprint index (skip trivial lines below a length threshold)
-- [ ] Matcher returns entities present in a prompt
-- [ ] CLI: `gitforge inspect <log>` prints entities seen per call
+- [x] Proxy forwards requests for one API format, including streaming
+- [x] Every request/response logged to JSONL with token counts
+- [x] tree-sitter parser extracts entities with byte ranges from the sample repo
+- [x] Line fingerprint index (skip trivial lines below a length threshold)
+- [x] Matcher returns entities present in a prompt
+- [x] CLI: `gitforge inspect <log>` prints entities seen per call
 
 **Done when:** for a recorded session, the reported context set matches a hand-checked list on at least 3 sessions.
+**Status:** built (Anthropic Messages adapter). The replay harness and one synthetic session exist in
+`tests/fixtures/sessions/`; the 3 real hand-checked sessions are still to be recorded.
 **Checkpoint post:** "I used plagiarism detection to see what my AI agent saw."
 
 ### Phase 2 — Parallel agents and staleness (weeks 4–5)
-- [ ] Agent runner creates one worktree per agent and launches it with the proxy URL
-- [ ] Watcher maps file changes to changed entities
-- [ ] Staleness engine emits *pending* and *confirmed* events
-- [ ] Notice injection into the next outgoing request
-- [ ] Deduplication of notices
+- [x] Agent runner creates one worktree per agent and launches it with the proxy URL
+- [x] Watcher maps file changes to changed entities
+- [x] Staleness engine emits *pending* and *confirmed* events
+- [x] Notice injection into the next outgoing request
+- [x] Deduplication of notices
 
 **Done when:** a scripted two-agent collision produces a notice, and the second agent's next call contains it.
+**Status:** met by `eval/scenarios/two-agent-collision` (in-process and end-to-end tests). Not yet tried with real agents.
 **Checkpoint:** short clip of an agent changing course after a notice.
 
 ### Phase 3 — Weave intent (weeks 6–7)
 - [ ] `gitforge init` runs Weave setup on the target repo
-- [ ] Agents connect to `weave-mcp` and claim entities
+- [ ] Agents claim entities through GitForge's MCP endpoint (Weave-backed; [ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md))
 - [ ] Claims stored and shown; *predicted* events fire on claim/context overlap
 - [ ] Coordinator protocol implemented by both Weave and an in-memory fake
 
@@ -319,14 +349,14 @@ Each phase ends with a tagged release and a post-able checkpoint. Phases 1–6 a
 
 Do these before writing much code. Each one can change the design.
 
-- [ ] Confirm the chosen agent CLI supports a custom API base URL (this is how the proxy works)
-- [ ] Confirm which API format it uses, and build that provider adapter first
-- [ ] Confirm the agent can use MCP servers (needed for Weave claims in phase 3)
-- [ ] Install Weave; check which claim tools `weave-mcp` exposes and how `weave setup` configures a repo
-- [ ] Check Weave's license file in the repo and pin a version
+- [x] Confirm the chosen agent CLI supports a custom API base URL (this is how the proxy works): Claude Code, `ANTHROPIC_BASE_URL`
+- [x] Confirm which API format it uses, and build that provider adapter first: Anthropic Messages
+- [x] Confirm the agent can use MCP servers (needed for Weave claims in phase 3): `--mcp-config`, HTTP transport
+- [x] Install Weave; check which claim tools `weave-mcp` exposes and how `weave setup` configures a repo (findings: [ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md))
+- [x] Check Weave's license file in the repo and pin a version: MIT OR Apache-2.0, pinned to 0.7.1
 - [ ] Create the API account, **set a hard monthly spending cap**, choose a cheap fast model for development
-- [ ] Create `tests/fixtures/sample_repo/`: a small Python project with ~10–20 functions and real tests
-- [ ] Set up `uv`, `ruff`, `mypy`, `pytest`, pre-commit, CI on GitHub Actions
+- [x] Create `tests/fixtures/sample_repo/`: a small Python project with ~10–20 functions and real tests
+- [x] Set up `uv`, `ruff`, `mypy`, `pytest`, pre-commit, CI on GitHub Actions (workflow written; not pushed yet)
 
 ---
 
@@ -369,7 +399,7 @@ Do these before writing much code. Each one can change the design.
 | Dependencies not shown verbatim | Agent relies on summaries or earlier reasoning | Report coverage honestly; treat as a known limit |
 | Proxy compatibility | Not every agent allows a custom endpoint | Verify in week 1; choose agents that do |
 | Notice overload | Too many notices confuse agents | Notify only when the change touches what the agent saw; tune thresholds |
-| Weave maturity | Young project, behavior may change | Pin version; keep the protocol boundary; fallback implementations |
+| Weave maturity | Young project; claim tools are experimental (exit codes, short names, unchecked release) | Pinned 0.7.1; `WeaveCoordinator` checks ownership and parses output; in-memory fallback |
 | Scope | Project too big to finish | Release after every phase; two agents until phase 6 |
 
 ---
