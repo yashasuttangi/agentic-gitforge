@@ -9,7 +9,7 @@ OPEN_TAG = "<gitforge-notice>"
 CLOSE_TAG = "</gitforge-notice>"
 
 _HEADER = (
-    "GitForge: code you have seen was changed outside your workspace. "
+    "GitForge: code you have seen is being changed outside your workspace. "
     "Check whether your work still holds before relying on it."
 )
 
@@ -21,6 +21,12 @@ def render_notices(notices: list[Notice], versions: VersionStore) -> str:
 
 
 def _render_one(number: int, notice: Notice, versions: VersionStore) -> str:
+    if notice.kind is StalenessKind.PREDICTED:
+        return (
+            f"{number}. `{notice.entity_id}` has been claimed by agent {notice.cause_agent_id}, "
+            "who is about to change it. Avoid depending on its current behavior, or keep your "
+            "use of it easy to adapt."
+        )
     if notice.kind is StalenessKind.CONFIRMED:
         where, label = "was changed on the target branch", "target branch"
     else:

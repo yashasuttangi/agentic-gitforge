@@ -168,3 +168,84 @@ def test_no_stale_dependency_missed_and_no_duplicate_notice(operations: list[tup
             main[e] = version
 
     assert len(delivered) == len(set(delivered)), "a notice was delivered twice"
+
+
+# --- predicted (claims) -----------------------------------------------------------
+
+
+def test_predicted_when_other_agent_claims_seen_entity() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})
+    engine.record_claim("B", E)
+    [notice] = engine.take_notices("A")
+    assert (notice.kind, notice.cause_agent_id, notice.new_version) == (
+        StalenessKind.PREDICTED, "B", None,
+    )  # fmt: skip
+    assert engine.take_notices("B") == []  # the claimer is not warned about itself
+
+
+def test_claim_before_read_is_predicted_on_read() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.record_claim("B", E)
+    engine.update_context("A", {E: "v1"})
+    assert [n.kind for n in engine.take_notices("A")] == [StalenessKind.PREDICTED]
+
+
+def test_predicted_then_pending_are_separate_notices() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})
+    engine.record_claim("B", E)
+    assert [n.kind for n in engine.take_notices("A")] == [StalenessKind.PREDICTED]
+    engine.record_change("B", E, "v1", "v2")  # the write the warning predicted
+    assert [n.kind for n in engine.take_notices("A")] == [StalenessKind.PENDING]
+    engine.update_context("A", {E: "v1"})
+    assert engine.take_notices("A") == []  # neither repeats
+
+
+def test_predicted_dropped_when_claim_released_before_delivery() -> None:
+    engine, events = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})
+    engine.record_claim("B", E)
+    engine.record_release("B", E)
+    assert engine.take_notices("A") == []
+    assert events.of(NoticeDropped)[0].reason == "cause no longer holds"
+
+
+def test_agents_seeing() -> None:
+    engine, _ = make_engine("A", "B", "C")
+    engine.update_context("A", {E: "v1"})
+    engine.update_context("C", {E: "v1", "other": "x"})
+    assert engine.agents_seeing(E) == ["A", "C"]
+
+
+claim_ops = st.lists(
+    st.one_of(
+        st.tuples(st.just("read"), st.sampled_from(AGENTS), st.sets(st.sampled_from(ENTITIES))),
+        st.tuples(st.just("claim"), st.sampled_from(AGENTS), st.sampled_from(ENTITIES)),
+        st.tuples(st.just("release"), st.sampled_from(AGENTS), st.sampled_from(ENTITIES)),
+    ),
+    max_size=40,
+)
+
+
+@settings(max_examples=300)
+@given(claim_ops)
+def test_no_claim_overlap_missed_and_no_duplicate_warning(operations: list[tuple]) -> None:  # type: ignore[type-arg]
+    engine, _ = make_engine(*AGENTS)
+    claims: dict[str, set[str]] = {e: set() for e in ENTITIES}
+    delivered: list[NoticeKey] = []
+    for op in operations:
+        kind, agent, target = op
+        if kind == "claim":
+            claims[target].add(agent)
+            engine.record_claim(agent, target)
+        elif kind == "release":
+            claims[target].discard(agent)
+            engine.record_release(agent, target)
+        else:
+            engine.update_context(agent, dict.fromkeys(target, "v0"))
+            delivered += [n.key for n in engine.take_notices(agent)]
+            for e in target:
+                for holder in claims[e] - {agent}:
+                    assert (agent, e, f"claimed-by:{holder}") in delivered
+    assert len(delivered) == len(set(delivered))

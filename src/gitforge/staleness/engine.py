@@ -2,11 +2,13 @@
 
 Rules (DEVELOPMENT.md §6), for agent A with entity e in its latest context at version v:
 
+    predicted  another agent B holds a claim on e
     pending    another agent B's worktree has e at a version != v
     confirmed  e changed on the target branch since A's base, to a version != v
 
-Each (agent, entity, new version) is notified at most once. A queued notice is re-checked
-right before delivery and dropped (with an event) if its cause no longer holds.
+Each (agent, entity, new version) is notified at most once; predicted notices once per
+(agent, entity, claiming agent). A queued notice is re-checked right before delivery and
+dropped (with an event) if its cause no longer holds.
 """
 
 import threading
@@ -22,7 +24,7 @@ from gitforge.events.models import (
     StalenessKind,
 )
 
-NoticeKey = tuple[str, str, str | None]  # agent, entity, new version
+NoticeKey = tuple[str, str, str | None]  # agent, entity, new version (or claim marker)
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,8 @@ class Notice:
 
     @property
     def key(self) -> NoticeKey:
+        if self.kind is StalenessKind.PREDICTED:
+            return (self.agent_id, self.entity_id, f"claimed-by:{self.cause_agent_id}")
         return (self.agent_id, self.entity_id, self.new_version)
 
 
@@ -52,6 +56,7 @@ class StalenessEngine:
         self._bus = bus
         self._agents: dict[str, _Agent] = {}
         self._notified: set[NoticeKey] = set()
+        self._claims: dict[str, set[str]] = {}  # entity -> agents holding a claim
         self._lock = threading.Lock()
 
     def add_agent(self, agent_id: str) -> None:
@@ -95,6 +100,26 @@ class StalenessEngine:
                     agent.main[entity_id] = (base, new_version)
             queued = self._check_everyone(entity_id)
         return self._emit_detected(queued)
+
+    def record_claim(self, agent_id: str, entity_id: str) -> list[Notice]:
+        """``agent_id`` now holds a claim on ``entity_id``."""
+        with self._lock:
+            self._claims.setdefault(entity_id, set()).add(agent_id)
+            queued = self._check_everyone(entity_id)
+        return self._emit_detected(queued)
+
+    def record_release(self, agent_id: str, entity_id: str) -> None:
+        """``agent_id`` released ``entity_id``. Queued predicted notices drop on delivery."""
+        with self._lock:
+            holders = self._claims.get(entity_id, set())
+            holders.discard(agent_id)
+            if not holders:
+                self._claims.pop(entity_id, None)
+
+    def agents_seeing(self, entity_id: str) -> list[str]:
+        """Agents whose latest context contains ``entity_id``."""
+        with self._lock:
+            return sorted(a for a, agent in self._agents.items() if entity_id in agent.context)
 
     # --- output ---------------------------------------------------------------
 
@@ -146,7 +171,11 @@ class StalenessEngine:
         seen = agent.context.get(entity_id)
         if seen is None:
             return []
-        causes = []
+        causes = [
+            Notice(StalenessKind.PREDICTED, agent_id, entity_id, seen, None, holder)
+            for holder in sorted(self._claims.get(entity_id, ()))
+            if holder != agent_id
+        ]
         if entity_id in agent.main and agent.main[entity_id][1] != seen:
             new = agent.main[entity_id][1]
             causes.append(Notice(StalenessKind.CONFIRMED, agent_id, entity_id, seen, new, None))

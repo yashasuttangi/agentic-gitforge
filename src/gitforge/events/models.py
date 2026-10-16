@@ -82,8 +82,27 @@ class MainUpdated(Event):
     changed: dict[str, str | None]  # entity id -> new version on main
 
 
+@dataclass(frozen=True, kw_only=True)
+class ClaimAcquired(Event):
+    agent_id: str
+    entity_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClaimReleased(Event):
+    agent_id: str
+    entity_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClaimRejected(Event):
+    agent_id: str
+    entity_id: str
+    holders: list[str]
+
+
 class StalenessKind(StrEnum):
-    PREDICTED = "predicted"  # phase 3: another agent claims the entity
+    PREDICTED = "predicted"  # another agent has claimed the entity
     PENDING = "pending"  # another agent's worktree has a different version
     CONFIRMED = "confirmed"  # main has a different version
 
@@ -94,7 +113,7 @@ class StalenessDetected(Event):
     agent_id: str
     entity_id: str
     seen_version: str
-    new_version: str | None
+    new_version: str | None  # None for predicted (nothing written yet) and for deletions
     cause_agent_id: str | None  # None when the cause is main
 
 
