@@ -4,6 +4,8 @@ from gitforge.events.bus import EventBus
 from gitforge.events.models import (
     AgentExited,
     AgentStarted,
+    ClaimAcquired,
+    ClaimReleased,
     EngineError,
     EntityChanged,
     Event,
@@ -15,6 +17,17 @@ from gitforge.events.models import (
     StalenessDetected,
 )
 from gitforge.store.db import Database
+
+
+def active_claims(db: Database, run_id: str | None = None) -> list[tuple[str, str, str, str]]:
+    """Unreleased claims as (run_id, entity_id, agent_id, ts), newest run first."""
+    sql = "SELECT run_id, entity_id, agent_id, ts FROM claims WHERE released_ts IS NULL"
+    params: tuple[str, ...] = ()
+    if run_id is not None:
+        sql += " AND run_id = ?"
+        params = (run_id,)
+    rows = db.query(sql + " ORDER BY run_id DESC, entity_id", params)
+    return [(r[0], r[1], r[2], r[3]) for r in rows]
 
 
 class Recorder:
@@ -74,16 +87,29 @@ class Recorder:
             case NoticeDelivered():
                 db.execute(
                     "UPDATE staleness_events SET notified = 1, notified_call_id = ?"
-                    " WHERE run_id = ? AND agent_id = ? AND entity_id = ? AND new_version IS ?"
-                    " AND notified = 0 AND dropped_reason IS NULL",
-                    (event.call_id, run, event.agent_id, event.entity_id, event.new_version),
-                )
+                    " WHERE run_id = ? AND kind = ? AND agent_id = ? AND entity_id = ?"
+                    " AND new_version IS ? AND notified = 0 AND dropped_reason IS NULL",
+                    (event.call_id, run, event.kind, event.agent_id, event.entity_id,
+                     event.new_version),
+                )  # fmt: skip
             case NoticeDropped():
                 db.execute(
                     "UPDATE staleness_events SET dropped_reason = ?"
-                    " WHERE run_id = ? AND agent_id = ? AND entity_id = ? AND new_version IS ?"
-                    " AND notified = 0 AND dropped_reason IS NULL",
-                    (event.reason, run, event.agent_id, event.entity_id, event.new_version),
+                    " WHERE run_id = ? AND kind = ? AND agent_id = ? AND entity_id = ?"
+                    " AND new_version IS ? AND notified = 0 AND dropped_reason IS NULL",
+                    (event.reason, run, event.kind, event.agent_id, event.entity_id,
+                     event.new_version),
+                )  # fmt: skip
+            case ClaimAcquired():
+                db.execute(
+                    "INSERT INTO claims (run_id, agent_id, entity_id, ts) VALUES (?, ?, ?, ?)",
+                    (run, event.agent_id, event.entity_id, event.ts),
+                )
+            case ClaimReleased():
+                db.execute(
+                    "UPDATE claims SET released_ts = ?"
+                    " WHERE run_id = ? AND agent_id = ? AND entity_id = ? AND released_ts IS NULL",
+                    (event.ts, run, event.agent_id, event.entity_id),
                 )
             case EngineError():
                 db.execute(

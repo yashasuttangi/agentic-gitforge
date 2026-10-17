@@ -75,3 +75,15 @@ def test_staleness_delivery_and_drop() -> None:
         ("v2", 1, "c2", None),
         ("v3", 0, None, "cause no longer holds"),
     ]
+
+
+def test_claims_recorded_and_released() -> None:
+    from gitforge.events.models import ClaimAcquired, ClaimReleased
+    from gitforge.store.recorder import active_claims
+
+    db, bus = _setup()
+    bus.publish(ClaimAcquired(agent_id="A", entity_id="e1"))
+    bus.publish(ClaimAcquired(agent_id="B", entity_id="e2"))
+    bus.publish(ClaimReleased(agent_id="A", entity_id="e1"))
+    assert [(r[1], r[2]) for r in active_claims(db)] == [("e2", "B")]
+    assert active_claims(db, run_id="other") == []
