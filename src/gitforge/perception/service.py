@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 from gitforge.config import PerceptionSettings
+from gitforge.entities.models import EntityRecord
 from gitforge.entities.parser import iter_python_files
 from gitforge.entities.versions import VersionStore
 from gitforge.perception.index import FingerprintIndex
@@ -38,6 +39,13 @@ class PerceptionService:
         """Re-index one repo-relative file of ``agent_id``'s worktree (missing = removed)."""
         with self._lock:
             self._index(agent_id, file)
+
+    def root(self, agent_id: str) -> Path:
+        return self._roots[agent_id]
+
+    def entities_in(self, agent_id: str, file: str) -> list[EntityRecord]:
+        with self._lock:
+            return self._matchers[agent_id].index.entities_in(file)
 
     def match(self, agent_id: str, prompt_text: str) -> list[EntityMatch]:
         with self._lock:

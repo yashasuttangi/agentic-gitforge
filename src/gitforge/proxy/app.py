@@ -10,7 +10,8 @@ Agent identity comes from an optional URL prefix (docs/decisions/0002-agent-iden
     http://127.0.0.1:8787                     -> calls logged under "default"
 
 Optional :class:`ProxyHooks` let the engine see each model call before it is forwarded
-(perception, notice injection) and after it completes (bookkeeping).
+(perception, notice injection) and after it completes (bookkeeping). An optional
+:class:`McpHandler` serves GitForge's MCP endpoint at ``/agents/<agent_id>/mcp``.
 """
 
 import json
@@ -28,7 +29,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from gitforge.config import AGENT_ID_PATTERN, ProxySettings
 from gitforge.proxy.calllog import CallLogWriter, CallRecord
-from gitforge.proxy.hooks import ProxyHooks
+from gitforge.proxy.hooks import McpHandler, ProxyHooks
 from gitforge.proxy.providers import get_adapter
 from gitforge.proxy.providers.base import JSON, ProviderAdapter, Usage
 
@@ -55,6 +56,7 @@ def create_app(
     transport: httpx.AsyncBaseTransport | None = None,
     writer: CallLogWriter | None = None,
     hooks: ProxyHooks | None = None,
+    mcp: McpHandler | None = None,
 ) -> FastAPI:
     """Build the proxy app. ``transport`` lets tests replace the real upstream."""
     adapter = get_adapter(settings.provider)
@@ -140,6 +142,24 @@ def create_app(
             status_code=status,
             headers=headers,
         )
+
+    if mcp is not None:
+
+        @app.api_route("/agents/{agent_id}/mcp", methods=["GET", "POST", "DELETE"])
+        async def mcp_route(request: Request, agent_id: str) -> Response:
+            if not AGENT_ID_PATTERN.match(agent_id):
+                raise HTTPException(status_code=400, detail=f"invalid agent id: {agent_id!r}")
+            if request.method != "POST":
+                return Response(status_code=405, headers={"Allow": "POST"})
+            try:
+                message = json.loads(await request.body())
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                error = {"code": -32700, "message": "parse error"}
+                return JSONResponse({"jsonrpc": "2.0", "id": None, "error": error}, 400)
+            response = await anyio.to_thread.run_sync(mcp.handle, agent_id, message)
+            if response is None:
+                return Response(status_code=202)
+            return JSONResponse(response)
 
     @app.api_route("/agents/{agent_id}/{path:path}", methods=_METHODS)
     async def agent_route(request: Request, agent_id: str, path: str) -> Response:

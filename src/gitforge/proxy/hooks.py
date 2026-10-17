@@ -1,7 +1,7 @@
 """Extension points that let the engine take part in proxied model calls."""
 
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from gitforge.proxy.calllog import CallRecord
 from gitforge.proxy.providers.base import JSON
@@ -14,4 +14,10 @@ class ProxyHooks(Protocol):
 
     def after_call(self, record: CallRecord, log_path: Path | None) -> None:
         """Called once a model call has completed and been logged."""
+        ...
+
+
+class McpHandler(Protocol):
+    def handle(self, agent_id: str, message: Any) -> dict[str, Any] | None:
+        """JSON-RPC response for one message from ``agent_id``, or ``None`` for notifications."""
         ...

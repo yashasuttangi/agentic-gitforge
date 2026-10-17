@@ -1,0 +1,126 @@
+"""Claim service and MCP endpoint (no network, in-memory coordinator)."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from gitforge.events.bus import EventBus, EventCollector
+from gitforge.events.models import ClaimAcquired, ClaimRejected, ClaimReleased
+from gitforge.intent.claims import ClaimService, ClaimStatus, EntityNotFound, resolve_entity
+from gitforge.intent.coordinator import InMemoryCoordinator
+from gitforge.intent.mcp import SUPPORTED_PROTOCOL_VERSIONS, TOOLS, McpServer
+from gitforge.perception.service import PerceptionService
+from gitforge.staleness.engine import StalenessEngine
+
+PRICE = "shop/pricing.py::calculate_price"
+
+
+@pytest.fixture
+def setup(sample_repo: Path) -> tuple[ClaimService, StalenessEngine, EventCollector, McpServer]:
+    bus = EventBus()
+    events = EventCollector(bus)
+    engine = StalenessEngine(bus)
+    perception = PerceptionService()
+    for agent in ("dev-1", "dev-2"):
+        engine.add_agent(agent)
+        perception.add_agent(agent, sample_repo)
+    service = ClaimService(InMemoryCoordinator(), engine, bus)
+    server = McpServer(service, lambda a, f, n: resolve_entity(perception, a, f, n))
+    return service, engine, events, server
+
+
+def rpc(server: McpServer, agent: str, method: str, params: Any = None, id: int = 1) -> Any:
+    message: dict[str, Any] = {"jsonrpc": "2.0", "id": id, "method": method}
+    if params is not None:
+        message["params"] = params
+    return server.handle(agent, message)
+
+
+def call(server: McpServer, agent: str, tool: str, **args: str) -> tuple[str, bool]:
+    result = rpc(server, agent, "tools/call", {"name": tool, "arguments": args})["result"]
+    return result["content"][0]["text"], result["isError"]
+
+
+# --- claim service ---------------------------------------------------------------
+
+
+def test_claim_lifecycle_and_events(setup: Any) -> None:
+    service, engine, events, _ = setup
+    engine.update_context("dev-1", {PRICE: "v1"})
+
+    first = service.claim("dev-2", PRICE)
+    assert (first.status, first.watchers) == (ClaimStatus.CLAIMED, ["dev-1"])
+    assert service.claim("dev-2", PRICE).status is ClaimStatus.ALREADY_HELD
+    rejected = service.claim("dev-1", PRICE)
+    assert (rejected.status, rejected.holders) == (ClaimStatus.REJECTED, ["dev-2"])
+    assert service.active_claims() == {PRICE: "dev-2"}
+
+    assert not service.release("dev-1", PRICE)
+    assert service.release_all("dev-2") == [PRICE]
+    assert service.active_claims() == {}
+    assert len(events.of(ClaimAcquired)) == 1
+    assert len(events.of(ClaimRejected)) == 1
+    assert len(events.of(ClaimReleased)) == 1
+
+
+def test_resolve_entity_names_and_paths(setup: Any, sample_repo: Path) -> None:
+    server = setup[3]
+    resolve = server.resolve
+    assert resolve("dev-1", "shop/cart.py", "Cart.add_item") == "shop/cart.py::Cart.add_item"
+    assert resolve("dev-1", "shop/cart.py", "add_item") == "shop/cart.py::Cart.add_item"
+    absolute = str(sample_repo / "shop/pricing.py")
+    assert resolve("dev-1", absolute, "calculate_price") == PRICE
+    with pytest.raises(EntityNotFound, match="not found"):
+        resolve("dev-1", "shop/pricing.py", "nope")
+    with pytest.raises(EntityNotFound, match="outside your workspace"):
+        resolve("dev-1", "/etc/hosts", "x")
+
+
+# --- MCP protocol ----------------------------------------------------------------
+
+
+def test_initialize_and_tools_list(setup: Any) -> None:
+    server = setup[3]
+    init = rpc(server, "dev-1", "initialize", {"protocolVersion": "2025-03-26"})["result"]
+    assert init["protocolVersion"] == "2025-03-26"
+    assert init["serverInfo"]["name"] == "gitforge"
+    unknown = rpc(server, "dev-1", "initialize", {"protocolVersion": "1999-01-01"})["result"]
+    assert unknown["protocolVersion"] == SUPPORTED_PROTOCOL_VERSIONS[0]
+    tools = rpc(server, "dev-1", "tools/list")["result"]["tools"]
+    assert [t["name"] for t in tools] == [t["name"] for t in TOOLS]
+    assert rpc(server, "dev-1", "ping")["result"] == {}
+
+
+def test_notifications_and_errors(setup: Any) -> None:
+    server = setup[3]
+    assert server.handle("dev-1", {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert rpc(server, "dev-1", "resources/list")["error"]["code"] == -32601
+    assert server.handle("dev-1", {"id": 1})["error"]["code"] == -32600
+    missing = rpc(server, "dev-1", "tools/call", {"name": "claim_entity", "arguments": {}})
+    assert missing["error"]["code"] == -32602
+
+
+def test_claim_tools_over_mcp(setup: Any) -> None:
+    _, engine, _, server = setup
+    engine.update_context("dev-1", {PRICE: "v1"})
+
+    text, is_error = call(server, "dev-2", "claim_entity", file_path="shop/pricing.py",
+                          entity_name="calculate_price")  # fmt: skip
+    assert not is_error
+    assert text == f"Claimed {PRICE}. Note: dev-1 has this code in context and will be warned."
+
+    text, _ = call(server, "dev-1", "claim_entity", file_path="shop/pricing.py",
+                   entity_name="calculate_price")  # fmt: skip
+    assert "already claimed by dev-2" in text
+
+    text, _ = call(server, "dev-1", "list_claims", file_path="shop/pricing.py")
+    assert text == f"{PRICE} (claimed by dev-2)"
+
+    text, is_error = call(server, "dev-2", "claim_entity", file_path="shop/pricing.py",
+                          entity_name="missing")  # fmt: skip
+    assert is_error and "not found" in text
+
+    text, _ = call(server, "dev-2", "release_entity", file_path="shop/pricing.py",
+                   entity_name="calculate_price")  # fmt: skip
+    assert text == f"Released {PRICE}."

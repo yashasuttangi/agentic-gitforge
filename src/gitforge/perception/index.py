@@ -72,6 +72,10 @@ class FingerprintIndex:
     def entities(self) -> list[EntityRecord]:
         return list(self._entities.values())
 
+    def entities_in(self, file: str) -> list[EntityRecord]:
+        """Entities of one indexed file, in source order."""
+        return [self._entities[e] for e in self._file_entities.get(file, [])]
+
     def fingerprints_of(self, entity_id: str) -> frozenset[str]:
         """Fingerprints of the lines attributed to ``entity_id`` (may be empty)."""
         return self._entity_fps.get(entity_id, frozenset())
