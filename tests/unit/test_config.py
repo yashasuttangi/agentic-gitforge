@@ -48,3 +48,12 @@ agents:
 def test_invalid_run_files(data: dict[str, object], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         parse_run_config(data, base_dir=Path("."))
+
+
+def test_coordinator_option() -> None:
+    agents = [{"id": "a", "task": "t", "preset": "p"}]
+    assert parse_run_config({"repo": ".", "agents": agents}, Path(".")).coordinator == "weave"
+    config = parse_run_config({"repo": ".", "coordinator": "memory", "agents": agents}, Path("."))
+    assert config.coordinator == "memory"
+    with pytest.raises(ConfigError, match="coordinator must be one of"):
+        parse_run_config({"repo": ".", "coordinator": "redis", "agents": agents}, Path("."))

@@ -7,6 +7,7 @@ Example::
 
     repo: ../shop                 # target git repo, relative to this file
     target_branch: main
+    coordinator: weave            # claim store: weave (default) or memory
     proxy:
       port: 8787
       upstream: https://api.anthropic.com   # or "fake" for $0 scripted runs
@@ -38,6 +39,9 @@ STATE_DIR = Path(".gitforge")
 
 AGENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 """Agent ids become URL segments, branch names and directory names."""
+
+COORDINATORS = ("weave", "memory")
+"""Claim stores: Weave in the main repo, or in-memory (tests, machines without Weave)."""
 
 FAKE_UPSTREAM = "fake"
 """Special upstream value: answer model calls in-process at $0 (scripted runs, demos)."""
@@ -83,6 +87,7 @@ class RunConfig:
     repo: Path
     agents: tuple[AgentConfig, ...]
     target_branch: str = "main"
+    coordinator: str = "weave"
     proxy: ProxySettings = field(default_factory=ProxySettings)
     perception: PerceptionSettings = field(default_factory=PerceptionSettings)
 
@@ -99,7 +104,9 @@ def load_run_config(path: Path) -> RunConfig:
 
 
 def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
-    _check_keys("run file", data, {"repo", "target_branch", "proxy", "perception", "agents"})
+    _check_keys(
+        "run file", data, {"repo", "target_branch", "coordinator", "proxy", "perception", "agents"}
+    )
     if "repo" not in data:
         raise ConfigError("run file: 'repo' is required")
     agents_data = data.get("agents")
@@ -119,6 +126,9 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
         host=str(proxy_data.get("host", defaults.host)),
         port=int(proxy_data.get("port", defaults.port)),
     )
+    coordinator = str(data.get("coordinator", "weave"))
+    if coordinator not in COORDINATORS:
+        raise ConfigError(f"coordinator must be one of {COORDINATORS}, got {coordinator!r}")
     perception_data = dict(data.get("perception") or {})
     _check_keys("perception", perception_data, {"min_line_length", "min_hits", "min_coverage"})
 
@@ -126,6 +136,7 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
         repo=(base_dir / str(data["repo"])).resolve(),
         agents=agents,
         target_branch=str(data.get("target_branch", "main")),
+        coordinator=coordinator,
         proxy=proxy,
         perception=PerceptionSettings(**perception_data),
     )
