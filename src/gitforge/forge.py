@@ -1,8 +1,9 @@
 """Wires the engine together for one ``gitforge run``.
 
 worktrees ──► watchers ──► tracker ──► staleness engine ◄── branch monitor (target branch)
-                     └──► perception (per-agent index)        ▲
-agents ──► proxy ──► StalenessHook: perceive ─► engine ─► inject notices
+                     └──► perception (per-agent index)        ▲   ▲
+agents ──► proxy ──► StalenessHook: perceive ─► engine ───────┘   │
+      └──► MCP endpoint ──► claim service ──► coordinator (Weave) ┘
 every component ──► event bus ──► SQLite recorder
 """
 
@@ -17,7 +18,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI
 
-from gitforge.agents.presets import build_command
+from gitforge.agents.presets import LaunchContext, build_command
 from gitforge.agents.runner import AgentProcess, AgentRunner
 from gitforge.config import FAKE_UPSTREAM, STATE_DIR, ProxySettings, RunConfig
 from gitforge.entities.parser import parse_source
@@ -26,6 +27,7 @@ from gitforge.events.bus import EventBus, EventCollector
 from gitforge.events.models import (
     AgentExited,
     AgentStarted,
+    ClaimAcquired,
     EngineError,
     EntityChanged,
     MainUpdated,
@@ -35,6 +37,10 @@ from gitforge.events.models import (
     RunStarted,
     StalenessDetected,
 )
+from gitforge.intent.claims import ClaimService, resolve_entity
+from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
+from gitforge.intent.mcp import McpServer
+from gitforge.intent.weave import WeaveCoordinator, require_weave
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.app import create_app
 from gitforge.proxy.calllog import CallLogWriter
@@ -52,6 +58,9 @@ from gitforge.workspace.worktrees import Worktree, WorktreeManager
 log = logging.getLogger(__name__)
 
 
+_PLACEHOLDER_CONTEXT = LaunchContext(base_url="http://localhost", mcp_url="http://localhost/mcp")
+
+
 def new_run_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
 
@@ -66,6 +75,15 @@ class RunSummary:
     notices_delivered: int
     notices_dropped: int
     errors: int
+    claims: int
+    predicted: int
+
+
+def make_coordinator(kind: str, repo: Path) -> Coordinator:
+    if kind == "weave":
+        require_weave()
+        return WeaveCoordinator(repo)
+    return InMemoryCoordinator()
 
 
 class Forge:
@@ -85,6 +103,9 @@ class Forge:
         self.perception = PerceptionService(config.perception, self.versions)
         self.tracker = ChangeTracker(self.versions)
         self.engine = StalenessEngine(self.bus)
+        coordinator = make_coordinator(config.coordinator, self.repo)
+        self.claims = ClaimService(coordinator, self.engine, self.bus)
+        self.mcp = McpServer(self.claims, self._resolve_entity)
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
 
@@ -98,7 +119,7 @@ class Forge:
     def prepare(self) -> None:
         """Create worktrees and indexes and start watching. No agents run yet."""
         for agent in self.config.agents:
-            build_command(agent)  # fail fast on bad launch config, before touching git
+            build_command(agent, _PLACEHOLDER_CONTEXT)  # fail fast, before touching git
         base = self.git.rev_parse(self.config.target_branch)
         self.bus.publish(
             RunStarted(
@@ -154,6 +175,7 @@ class Forge:
             transport=transport,
             writer=CallLogWriter(proxy.log_dir, session_id=self.run_id),
             hooks=hook,
+            mcp=self.mcp,
         )
 
     # --- event handlers (called from watcher / monitor threads) --------------
@@ -237,8 +259,11 @@ class Forge:
         return self.summary()
 
     def shutdown(self) -> None:
-        """Stop watchers and the monitor after a final sync. Worktrees and branches are kept."""
+        """Stop watchers and the monitor after a final sync. Worktrees and branches are kept;
+        claims are released."""
         self.sync()
+        for agent_id in self.agent_worktrees:
+            self.claims.release_all(agent_id)
         for watcher in self.watchers:
             watcher.stop()
         if self.monitor is not None:
@@ -256,6 +281,8 @@ class Forge:
             notices_delivered=len(c.of(NoticeDelivered)),
             notices_dropped=len(c.of(NoticeDropped)),
             errors=len(c.of(EngineError)),
+            claims=len(c.of(ClaimAcquired)),
+            predicted=sum(1 for e in c.of(StalenessDetected) if e.kind == "predicted"),
         )
 
     # --- internals --------------------------------------------------------------
@@ -268,7 +295,11 @@ class Forge:
                 if code is not None:
                     del running[agent_id]
                     self.bus.publish(AgentExited(agent_id=agent_id, returncode=code))
+                    self.claims.release_all(agent_id)
             await asyncio.sleep(0.1)
+
+    def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
+        return resolve_entity(self.perception, agent_id, file_path, name)
 
     def _apply_changes(self, changes: list[EntityChange]) -> None:
         for change in changes:

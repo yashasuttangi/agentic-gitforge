@@ -51,7 +51,7 @@ class Agent:
 @pytest.fixture
 def forge(git_repo: Path) -> Iterator[Forge]:
     agents = tuple(AgentConfig(id=i, task="t", preset="claude-code") for i in ("dev-1", "dev-2"))
-    forge = Forge(RunConfig(repo=git_repo, agents=agents), run_id="test")
+    forge = Forge(RunConfig(repo=git_repo, agents=agents, coordinator="memory"), run_id="test")
     forge.prepare()
     yield forge
     forge.shutdown()

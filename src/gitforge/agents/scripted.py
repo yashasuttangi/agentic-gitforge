@@ -7,6 +7,8 @@ Run as ``python -m gitforge.agents.scripted <script.yaml>`` inside a worktree, w
       - prompt: Fix the bulk discount.      # send a model call...
         files: [shop/pricing.py]            # ...showing these files (cat -n style)
       - edit: {file: shop/pricing.py, old: "a", new: "b"}
+      - claim: {file: shop/pricing.py, entity: calculate_price}   # via GitForge's MCP endpoint
+      - release: {file: shop/pricing.py, entity: calculate_price}
       - signal: dev-1-edited                # create a signal for other agents
       - wait: dev-1-edited                  # block until a signal exists
       - sleep: 0.5
@@ -24,14 +26,23 @@ from typing import Any
 import httpx
 import yaml
 
-from gitforge.agents.runner import RUN_DIR_ENV
+from gitforge.agents.runner import MCP_URL_ENV, RUN_DIR_ENV
 
 WAIT_TIMEOUT_S = 60.0
 
 
 class ScriptedAgent:
-    def __init__(self, base_url: str, workdir: Path, signal_dir: Path, model: str = "scripted"):
+    def __init__(
+        self,
+        base_url: str,
+        workdir: Path,
+        signal_dir: Path,
+        mcp_url: str | None = None,
+        model: str = "scripted",
+    ) -> None:
         self.client = httpx.Client(base_url=base_url.rstrip("/"), timeout=60.0)
+        self.mcp_url = mcp_url
+        self._rpc_id = 0
         self.workdir = workdir
         self.signal_dir = signal_dir
         self.model = model
@@ -43,6 +54,10 @@ class ScriptedAgent:
                 self.prompt(str(step["prompt"]), [str(f) for f in step.get("files", [])])
             elif "edit" in step:
                 self.edit(**step["edit"])
+            elif "claim" in step:
+                self.call_tool("claim_entity", step["claim"])
+            elif "release" in step:
+                self.call_tool("release_entity", step["release"])
             elif "signal" in step:
                 self.signal(str(step["signal"]))
             elif "wait" in step:
@@ -77,6 +92,25 @@ class ScriptedAgent:
         path.write_text(text.replace(old, new, 1))
         print(json.dumps({"step": "edit", "file": file}))
 
+    def call_tool(self, tool: str, target: dict[str, str]) -> str:
+        """Call a GitForge MCP tool with ``{file, entity}`` and return its text result."""
+        if self.mcp_url is None:
+            raise RuntimeError(f"{MCP_URL_ENV} is not set; claims need GitForge's MCP endpoint")
+        self._rpc_id += 1
+        arguments = {"file_path": target["file"], "entity_name": target["entity"]}
+        message = {
+            "jsonrpc": "2.0",
+            "id": self._rpc_id,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        }
+        response = self.client.post(self.mcp_url, json=message)
+        response.raise_for_status()
+        result: dict[str, Any] = response.json()["result"]
+        text = str(result["content"][0]["text"])
+        print(json.dumps({"step": tool, "entity": target["entity"], "result": text}))
+        return text
+
     def signal(self, name: str) -> None:
         self.signal_dir.mkdir(parents=True, exist_ok=True)
         (self.signal_dir / name).touch()
@@ -95,7 +129,12 @@ def main(argv: list[str]) -> int:
         return 2
     script = yaml.safe_load(Path(argv[0]).read_text())
     run_dir = Path(os.environ.get(RUN_DIR_ENV, "."))
-    agent = ScriptedAgent(os.environ["ANTHROPIC_BASE_URL"], Path.cwd(), run_dir / "signals")
+    agent = ScriptedAgent(
+        os.environ["ANTHROPIC_BASE_URL"],
+        Path.cwd(),
+        run_dir / "signals",
+        mcp_url=os.environ.get(MCP_URL_ENV),
+    )
     agent.run(script["steps"])
     return 0
 

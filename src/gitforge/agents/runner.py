@@ -5,12 +5,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from gitforge.agents.presets import build_command
+from gitforge.agents.presets import LaunchContext, build_command
 from gitforge.config import AgentConfig
 from gitforge.workspace.worktrees import Worktree
 
 RUN_DIR_ENV = "GITFORGE_RUN_DIR"
 AGENT_ID_ENV = "GITFORGE_AGENT_ID"
+MCP_URL_ENV = "GITFORGE_MCP_URL"
 
 
 @dataclass
@@ -38,15 +39,21 @@ class AgentRunner:
         self.proxy_url = proxy_url.rstrip("/")
         self.run_dir = run_dir
 
-    def base_url(self, agent_id: str) -> str:
-        return f"{self.proxy_url}/agents/{agent_id}"
+    def context(self, agent_id: str) -> LaunchContext:
+        base = f"{self.proxy_url}/agents/{agent_id}"
+        return LaunchContext(base_url=base, mcp_url=f"{base}/mcp")
 
     def start(self, agent: AgentConfig, worktree: Worktree) -> AgentProcess:
-        """Start ``agent`` in its worktree; stdout and stderr go to ``<run_dir>/<id>.log``."""
+        """Start ``agent`` in its worktree; stdout and stderr go to ``<run_dir>/<id>.log``.
+
+        The agent gets ``ANTHROPIC_BASE_URL`` (its proxy prefix) and ``GITFORGE_MCP_URL``.
+        """
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        ctx = self.context(agent.id)
         env = {
             **os.environ,
-            "ANTHROPIC_BASE_URL": self.base_url(agent.id),
+            "ANTHROPIC_BASE_URL": ctx.base_url,
+            MCP_URL_ENV: ctx.mcp_url,
             AGENT_ID_ENV: agent.id,
             RUN_DIR_ENV: str(self.run_dir),
             **agent.env,
@@ -54,7 +61,7 @@ class AgentRunner:
         log_path = self.run_dir / f"{agent.id}.log"
         with log_path.open("wb") as log_file:
             process = subprocess.Popen(
-                build_command(agent),
+                build_command(agent, ctx),
                 cwd=worktree.path,
                 env=env,
                 stdin=subprocess.DEVNULL,

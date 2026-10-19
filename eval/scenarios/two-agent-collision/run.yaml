@@ -8,6 +8,7 @@
 #   gitforge run eval/scenarios/two-agent-collision/run.yaml
 repo: ../../../../shop
 target_branch: main
+coordinator: memory   # no claims in this scenario
 proxy:
   port: 8787
   upstream: fake
