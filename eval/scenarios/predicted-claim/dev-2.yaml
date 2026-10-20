@@ -1,0 +1,11 @@
+steps:
+  - wait: dev-1-read
+  - claim: {file: shop/pricing.py, entity: calculate_price}
+  - signal: dev-2-claimed
+  - wait: dev-1-warned
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity * 1.1  # new surcharge\n"
+  - signal: dev-2-edited
+  - release: {file: shop/pricing.py, entity: calculate_price}

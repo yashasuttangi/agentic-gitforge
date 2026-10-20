@@ -1,0 +1,20 @@
+# Predicted conflict: dev-1 is warned that dev-2 claimed calculate_price
+# BEFORE dev-2 writes to it. $0: scripted agents and a fake upstream.
+#
+#   dev-1 reads pricing.py.
+#   dev-2 claims calculate_price (via GitForge's MCP endpoint, stored by Weave).
+#   dev-1's next model call carries a *predicted* warning.
+#   Only then does dev-2 edit calculate_price (dev-1 later gets a *pending* notice too).
+#
+# Usage: gitforge init --repo ../shop && gitforge run eval/scenarios/predicted-claim/run.yaml
+repo: ../../../../shop
+target_branch: main
+coordinator: weave
+proxy:
+  port: 8787
+  upstream: fake
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+  - id: dev-2
+    script: dev-2.yaml

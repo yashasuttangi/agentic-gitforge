@@ -1,0 +1,10 @@
+steps:
+  - prompt: Add a loyalty discount to orders. Here is the pricing module.
+    files: [shop/pricing.py]
+  - signal: dev-1-read
+  - wait: dev-2-claimed
+  - prompt: Continue with the change.      # carries the predicted warning
+  - signal: dev-1-warned
+  - wait: dev-2-edited
+  - sleep: 1.0                             # give the watcher time to see dev-2's edit
+  - prompt: Keep going.                    # carries the pending notice with the diff
