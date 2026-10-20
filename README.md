@@ -6,7 +6,7 @@ An agentic git forge for your desktop: a team of AI agents builds on your repo c
 GitForge tracks what each agent **sees** and **changes**, catches conflicts before and after they
 happen, and proves every change works before it reaches you.
 
-**Status:** Phase 2 (parallel agents and staleness) is in progress. See [DEVELOPMENT.md](DEVELOPMENT.md) for the full plan.
+**Status:** Phases 1–3 (perception, staleness, intent) are built. See [DEVELOPMENT.md](DEVELOPMENT.md) for the full plan.
 
 ## What works today
 
@@ -19,10 +19,14 @@ happen, and proves every change works before it reaches you.
 - **Staleness notices.** When another agent changes code an agent has seen, or that code
   changes on the target branch, the agent's next model call carries a notice with an
   entity-level diff.
+- **Claims and early warnings.** Agents claim entities through GitForge's MCP endpoint, with
+  claims stored by [Weave](https://github.com/Ataraxy-Labs/weave). Agents that have the claimed
+  code in context are warned *before* it is changed.
 
 ## Quick start
 
-Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and Weave 0.7.1 for claims
+(`brew install weave`).
 
 ```bash
 uv sync
@@ -44,12 +48,23 @@ dev-1 reads `shop/pricing.py`, then dev-2 edits `calculate_price` in its own wor
 dev-1's next model call contains the notice. It is logged under `injected` in
 `../shop/.gitforge/logs/dev-1/<run>.jsonl`, and the database is `../shop/.gitforge/gitforge.db`.
 
+### See a conflict predicted before it happens
+
+```bash
+uv run gitforge init --repo ../shop       # Weave merge driver via .git/info/attributes
+uv run gitforge run eval/scenarios/predicted-claim/run.yaml
+```
+
+dev-2 claims `calculate_price` first. dev-1, which has that code in context, is warned on
+its next call. Only then does dev-2 edit it, and dev-1 then gets the diff.
+
 ### Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
 
 ```yaml
 repo: ../shop
+coordinator: weave                # claim store (or "memory")
 proxy: {upstream: https://api.anthropic.com}
 agents:
   - id: dev-1
@@ -63,10 +78,16 @@ agents:
 ```
 
 ```bash
+uv run gitforge init --repo ../shop
 uv run gitforge run my-run.yaml
 uv run gitforge inspect ../shop/.gitforge/logs/dev-1/<run>.jsonl --repo ../shop
+uv run gitforge claims --repo ../shop    # active claims
 uv run gitforge clean --repo ../shop     # remove worktrees (agent branches are kept)
 ```
+
+The Claude Code preset connects each agent to GitForge's MCP endpoint
+(`http://127.0.0.1:8787/agents/<id>/mcp`, tools `claim_entity`, `release_entity`,
+`list_claims`). It loads only that MCP server and tells the agent to claim before editing.
 
 The proxy can also run on its own: `uv run gitforge proxy`, then point an agent at
 `ANTHROPIC_BASE_URL=http://127.0.0.1:8787/agents/<id>`.
@@ -74,7 +95,7 @@ The proxy can also run on its own: `uv run gitforge proxy`, then point an agent 
 ## Development
 
 ```bash
-uv run pytest            # tests (no network, no model calls)
+uv run pytest            # tests (no network, no model calls; Weave tests skip if it is missing)
 uv run ruff check .      # lint
 uv run ruff format .     # format
 uv run mypy              # type check (strict)

@@ -207,7 +207,7 @@ context_entities(call_id, entity_id, version)
 changes(id, run_id, agent_id, entity_id, old_version, new_version, ts)
 staleness_events(id, run_id, kind, agent_id, entity_id, seen_version, new_version, cause_agent_id,
                  ts, notified, notified_call_id, dropped_reason)
-claims(id, run_id, agent_id, entity_id, ts, released_ts)                   -- phase 3
+claims(id, run_id, agent_id, entity_id, ts, released_ts)
 engine_errors(id, run_id, source, message, ts)
 ```
 
@@ -293,12 +293,15 @@ Each phase ends with a tagged release and a post-able checkpoint. Phases 1–6 a
 **Checkpoint:** short clip of an agent changing course after a notice.
 
 ### Phase 3 — Weave intent (weeks 6–7)
-- [ ] `gitforge init` runs Weave setup on the target repo
-- [ ] Agents claim entities through GitForge's MCP endpoint (Weave-backed; [ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md))
-- [ ] Claims stored and shown; *predicted* events fire on claim/context overlap
-- [ ] Coordinator protocol implemented by both Weave and an in-memory fake
+- [x] `gitforge init` runs Weave setup on the target repo
+- [x] Agents claim entities through GitForge's MCP endpoint (Weave-backed; [ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md))
+- [x] Claims stored and shown; *predicted* events fire on claim/context overlap
+- [x] Coordinator protocol implemented by both Weave and an in-memory fake
 
 **Done when:** a predicted warning fires before the conflicting write happens in a scripted scenario.
+**Status:** met by `eval/scenarios/predicted-claim` (end-to-end test with real Weave 0.7.1; in-memory
+fallback in CI). `gitforge init` uses `weave setup --local`; `gitforge claims` shows active claims.
+The MCP endpoint passes the official MCP SDK client; a real Claude Code run is still to be tried.
 **Checkpoint post:** "Warning AI agents about conflicts before they happen."
 
 ### Phase 4 — Merge and verify (weeks 8–9)
