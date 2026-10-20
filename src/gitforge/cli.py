@@ -1,7 +1,8 @@
 """Command-line entry point: ``gitforge <command>``.
 
-Commands: ``run`` (agents + engine), ``proxy`` (standalone model proxy),
-``inspect`` (entities seen per call), ``clean`` (remove GitForge worktrees).
+Commands: ``init`` (prepare a target repo), ``run`` (agents + engine), ``proxy`` (standalone
+model proxy), ``inspect`` (entities seen per call), ``claims`` (active claims),
+``clean`` (remove GitForge worktrees).
 """
 
 import json
@@ -141,10 +142,62 @@ def run(
     table.add_row("staleness events", str(summary.staleness_events))
     table.add_row("notices delivered", str(summary.notices_delivered))
     table.add_row("notices dropped", str(summary.notices_dropped))
+    table.add_row("claims", str(summary.claims))
+    table.add_row("predicted warnings", str(summary.predicted))
     table.add_row("engine errors", str(summary.errors))
     console.print(table)
     console.print(f"Worktrees: {forge.worktrees.root}")
     console.print(f"Agent output: {forge.run_dir}")
+
+
+@app.command()
+def init(
+    repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),
+) -> None:
+    """Prepare a git repo for GitForge: Weave merge driver and local state directory.
+
+    Uses ``weave setup --local``, so tracked files such as .gitattributes are not changed.
+    """
+    from gitforge.intent.weave import PINNED_WEAVE_VERSION, WeaveError, require_weave, setup_repo
+    from gitforge.workspace.git import Git, GitError
+    from gitforge.workspace.worktrees import exclude_state_dir
+
+    try:
+        Git(repo).rev_parse("HEAD")
+        version = require_weave()
+        setup_repo(repo)
+    except (GitError, WeaveError) as exc:
+        console.print(f"[red]init failed:[/] {exc}")
+        raise typer.Exit(1) from exc
+    exclude_state_dir(repo)
+    note = "" if version == PINNED_WEAVE_VERSION else f" (tested with {PINNED_WEAVE_VERSION})"
+    console.print(f"Weave {version}{note}: merge driver configured in .git/info/attributes")
+    console.print("State directory .gitforge/ excluded locally. Ready for `gitforge run`.")
+
+
+@app.command()
+def claims(
+    repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),
+    run_id: Annotated[str | None, typer.Option("--run", help="Only this run.")] = None,
+) -> None:
+    """Show active (unreleased) claims recorded for a repo."""
+    from gitforge.store.db import Database, default_db_path
+    from gitforge.store.recorder import active_claims
+
+    db_path = default_db_path(repo)
+    if not db_path.exists():
+        console.print("No GitForge runs recorded in this repo yet.")
+        return
+    rows = active_claims(Database(db_path), run_id)
+    if not rows:
+        console.print("No active claims.")
+        return
+    table = Table()
+    for column in ("Run", "Entity", "Agent", "Since"):
+        table.add_column(column)
+    for row in rows:
+        table.add_row(*row)
+    console.print(table)
 
 
 @app.command()

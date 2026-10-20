@@ -33,7 +33,7 @@ class WorktreeManager:
 
     def create(self, agent_id: str, base_ref: str) -> Worktree:
         """Create a worktree for ``agent_id`` on a new branch starting at ``base_ref``."""
-        self._exclude_state_dir()
+        exclude_state_dir(self.repo)
         base_commit = self.git.rev_parse(base_ref)
         branch = f"gitforge/{self.run_id}/{agent_id}"
         path = self.root / agent_id
@@ -44,14 +44,16 @@ class WorktreeManager:
         """Remove the worktree directory. The branch (the agent's work) is kept."""
         self.git.run("worktree", "remove", "--force", str(worktree.path))
 
-    def _exclude_state_dir(self) -> None:
-        exclude = self.git.git_dir() / "info" / "exclude"
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        text = exclude.read_text() if exclude.exists() else ""
-        if EXCLUDE_ENTRY not in text.splitlines():
-            separator = "" if not text or text.endswith("\n") else "\n"
-            with exclude.open("a") as f:
-                f.write(f"{separator}{EXCLUDE_ENTRY}\n")
+
+def exclude_state_dir(repo: Path) -> None:
+    """Add ``/.gitforge/`` to the repo's ``.git/info/exclude`` (local, untracked)."""
+    exclude = Git(repo).git_dir() / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    text = exclude.read_text() if exclude.exists() else ""
+    if EXCLUDE_ENTRY not in text.splitlines():
+        separator = "" if not text or text.endswith("\n") else "\n"
+        with exclude.open("a") as f:
+            f.write(f"{separator}{EXCLUDE_ENTRY}\n")
 
 
 def remove_all_worktrees(repo: Path) -> list[Path]:
