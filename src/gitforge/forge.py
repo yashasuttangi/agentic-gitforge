@@ -39,8 +39,8 @@ from gitforge.events.models import (
 )
 from gitforge.intent.claims import ClaimService, resolve_entity
 from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
-from gitforge.intent.mcp import McpServer
 from gitforge.intent.weave import WeaveCoordinator, require_weave
+from gitforge.mcp.tools import build_server
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.app import create_app
 from gitforge.proxy.calllog import CallLogWriter
@@ -105,7 +105,7 @@ class Forge:
         self.engine = StalenessEngine(self.bus)
         coordinator = make_coordinator(config.coordinator, self.repo)
         self.claims = ClaimService(coordinator, self.engine, self.bus)
-        self.mcp = McpServer(self.claims, self._resolve_entity)
+        self.mcp = build_server(self.claims, self._resolve_entity)
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
 

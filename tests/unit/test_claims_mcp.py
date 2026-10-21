@@ -9,15 +9,19 @@ from gitforge.events.bus import EventBus, EventCollector
 from gitforge.events.models import ClaimAcquired, ClaimRejected, ClaimReleased
 from gitforge.intent.claims import ClaimService, ClaimStatus, EntityNotFound, resolve_entity
 from gitforge.intent.coordinator import InMemoryCoordinator
-from gitforge.intent.mcp import SUPPORTED_PROTOCOL_VERSIONS, TOOLS, McpServer
+from gitforge.mcp.server import SUPPORTED_PROTOCOL_VERSIONS, McpServer
+from gitforge.mcp.tools import CLAIM_TOOLS, build_server
 from gitforge.perception.service import PerceptionService
 from gitforge.staleness.engine import StalenessEngine
 
 PRICE = "shop/pricing.py::calculate_price"
 
 
+Setup = tuple[ClaimService, StalenessEngine, EventCollector, McpServer, Any]
+
+
 @pytest.fixture
-def setup(sample_repo: Path) -> tuple[ClaimService, StalenessEngine, EventCollector, McpServer]:
+def setup(sample_repo: Path) -> Setup:
     bus = EventBus()
     events = EventCollector(bus)
     engine = StalenessEngine(bus)
@@ -26,8 +30,11 @@ def setup(sample_repo: Path) -> tuple[ClaimService, StalenessEngine, EventCollec
         engine.add_agent(agent)
         perception.add_agent(agent, sample_repo)
     service = ClaimService(InMemoryCoordinator(), engine, bus)
-    server = McpServer(service, lambda a, f, n: resolve_entity(perception, a, f, n))
-    return service, engine, events, server
+
+    def resolve(agent: str, file: str, name: str) -> str:
+        return resolve_entity(perception, agent, file, name)
+
+    return service, engine, events, build_server(service, resolve), resolve
 
 
 def rpc(server: McpServer, agent: str, method: str, params: Any = None, id: int = 1) -> Any:
@@ -46,7 +53,7 @@ def call(server: McpServer, agent: str, tool: str, **args: str) -> tuple[str, bo
 
 
 def test_claim_lifecycle_and_events(setup: Any) -> None:
-    service, engine, events, _ = setup
+    service, engine, events, _, _ = setup
     engine.update_context("dev-1", {PRICE: "v1"})
 
     first = service.claim("dev-2", PRICE)
@@ -65,8 +72,7 @@ def test_claim_lifecycle_and_events(setup: Any) -> None:
 
 
 def test_resolve_entity_names_and_paths(setup: Any, sample_repo: Path) -> None:
-    server = setup[3]
-    resolve = server.resolve
+    resolve = setup[4]
     assert resolve("dev-1", "shop/cart.py", "Cart.add_item") == "shop/cart.py::Cart.add_item"
     assert resolve("dev-1", "shop/cart.py", "add_item") == "shop/cart.py::Cart.add_item"
     absolute = str(sample_repo / "shop/pricing.py")
@@ -88,7 +94,7 @@ def test_initialize_and_tools_list(setup: Any) -> None:
     unknown = rpc(server, "dev-1", "initialize", {"protocolVersion": "1999-01-01"})["result"]
     assert unknown["protocolVersion"] == SUPPORTED_PROTOCOL_VERSIONS[0]
     tools = rpc(server, "dev-1", "tools/list")["result"]["tools"]
-    assert [t["name"] for t in tools] == [t["name"] for t in TOOLS]
+    assert [t["name"] for t in tools] == list(CLAIM_TOOLS)  # no submit_work without a queue
     assert rpc(server, "dev-1", "ping")["result"] == {}
 
 
@@ -102,7 +108,7 @@ def test_notifications_and_errors(setup: Any) -> None:
 
 
 def test_claim_tools_over_mcp(setup: Any) -> None:
-    _, engine, _, server = setup
+    _, engine, _, server, _ = setup
     engine.update_context("dev-1", {PRICE: "v1"})
 
     text, is_error = call(server, "dev-2", "claim_entity", file_path="shop/pricing.py",
@@ -124,3 +130,19 @@ def test_claim_tools_over_mcp(setup: Any) -> None:
     text, _ = call(server, "dev-2", "release_entity", file_path="shop/pricing.py",
                    entity_name="calculate_price")  # fmt: skip
     assert text == f"Released {PRICE}."
+
+
+def test_submit_work_tool_only_with_a_queue(setup: Setup) -> None:
+    service, _, _, _, resolve = setup
+    submitted: list[tuple[str, str]] = []
+
+    def submit(agent: str, message: str) -> str:
+        submitted.append((agent, message))
+        return "ACCEPTED: merged into main as abc; tests passed."
+
+    server = build_server(service, resolve, submit=submit)
+    names = [t["name"] for t in rpc(server, "dev-1", "tools/list")["result"]["tools"]]
+    assert names[-1] == "submit_work"
+    text, is_error = call(server, "dev-1", "submit_work", message="Add discount")
+    assert (text, is_error) == ("ACCEPTED: merged into main as abc; tests passed.", False)
+    assert submitted == [("dev-1", "Add discount")]

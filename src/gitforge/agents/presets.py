@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from gitforge.config import AgentConfig, ConfigError
-from gitforge.intent.mcp import INSTRUCTIONS, SERVER_NAME, TOOLS
+from gitforge.mcp.tools import INSTRUCTIONS, SERVER_NAME, TOOL_NAMES
 
 
 @dataclass(frozen=True)
@@ -17,10 +17,10 @@ class LaunchContext:
     mcp_url: str  # GitForge MCP endpoint for this agent
 
 
-# Tools a Claude Code agent may use without prompting: file tools, running tests, and claims.
+# Tools a Claude Code agent may use without prompting: file tools, tests, GitForge's MCP tools.
 CLAUDE_CODE_TOOLS = ",".join(
     ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python -m pytest:*)"]
-    + [f"mcp__{SERVER_NAME}__{tool['name']}" for tool in TOOLS]
+    + [f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES]
 )
 
 

@@ -6,7 +6,7 @@ import pytest
 
 from gitforge.agents.presets import CLAUDE_CODE_TOOLS, LaunchContext, build_command
 from gitforge.config import AgentConfig, ConfigError
-from gitforge.intent.mcp import INSTRUCTIONS
+from gitforge.mcp.tools import INSTRUCTIONS
 
 CTX = LaunchContext(base_url="http://p/agents/a1", mcp_url="http://p/agents/a1/mcp")
 
