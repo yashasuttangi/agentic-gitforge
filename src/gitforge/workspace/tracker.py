@@ -43,6 +43,32 @@ def is_tracked_source(path: str) -> bool:
     return path.endswith(".py") and not IGNORED_DIRS.intersection(parts[:-1])
 
 
+def entity_changes_between(
+    git: Git, old: str, new: str, versions: VersionStore | None = None
+) -> dict[str, tuple[str | None, str | None]]:
+    """Entities whose version differs between two commits: id -> (old version, new version)."""
+    changes: dict[str, tuple[str | None, str | None]] = {}
+    for file in filter(is_tracked_source, git.changed_files(old, new)):
+        before = _commit_versions(git, old, file, versions)
+        after = _commit_versions(git, new, file, versions)
+        for entity_id in sorted(before.keys() | after.keys()):
+            if before.get(entity_id) != after.get(entity_id):
+                changes[entity_id] = (before.get(entity_id), after.get(entity_id))
+    return changes
+
+
+def _commit_versions(
+    git: Git, commit: str, file: str, versions: VersionStore | None
+) -> dict[str, str]:
+    source = git.show_file(commit, file)
+    if source is None:
+        return {}
+    records = parse_source(source, file)
+    if versions is not None:
+        versions.add(records, source)
+    return {r.id: r.version for r in records}
+
+
 class ChangeTracker:
     def __init__(self, versions: VersionStore | None = None) -> None:
         self.versions = versions or VersionStore()

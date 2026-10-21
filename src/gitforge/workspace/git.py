@@ -23,6 +23,13 @@ class Git:
             raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
         return result.stdout.rstrip("\n")
 
+    def try_run(self, *args: str) -> tuple[int, str]:
+        """Run ``git <args>`` without raising; return (exit code, stdout + stderr)."""
+        result = subprocess.run(
+            ["git", *args], cwd=self.cwd, capture_output=True, text=True, check=False
+        )
+        return result.returncode, result.stdout + result.stderr
+
     def rev_parse(self, ref: str) -> str:
         return self.run("rev-parse", "--verify", f"{ref}^{{commit}}")
 
@@ -32,6 +39,19 @@ class Git:
             ["git", "show", f"{commit}:{path}"], cwd=self.cwd, capture_output=True, check=False
         )
         return result.stdout if result.returncode == 0 else None
+
+    def show_stage(self, stage: int, path: str) -> bytes | None:
+        """A conflicted file's merge stage (1 base, 2 ours, 3 theirs), or ``None`` if absent."""
+        result = subprocess.run(
+            ["git", "show", f":{stage}:{path}"], cwd=self.cwd, capture_output=True, check=False
+        )
+        return result.stdout if result.returncode == 0 else None
+
+    def is_ancestor(self, commit: str, of: str) -> bool:
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, of], cwd=self.cwd, check=False
+        )
+        return result.returncode == 0
 
     def changed_files(self, old: str, new: str) -> list[str]:
         """Paths that differ between two commits."""
