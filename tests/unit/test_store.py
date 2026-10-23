@@ -87,3 +87,47 @@ def test_claims_recorded_and_released() -> None:
     bus.publish(ClaimReleased(agent_id="A", entity_id="e1"))
     assert [(r[1], r[2]) for r in active_claims(db)] == [("e2", "B")]
     assert active_claims(db, run_id="other") == []
+
+
+def test_merges_recorded() -> None:
+    from gitforge.events.models import (
+        MergeAccepted,
+        MergeConflictDetected,
+        MergeRejected,
+        ResolverFinished,
+        VerificationFinished,
+        WorkSubmitted,
+    )
+
+    db, bus = _setup()
+    for sid in ("s1", "s2"):
+        bus.publish(WorkSubmitted(submission_id=sid, agent_id="A", branch="b", commit="c",
+                                  message="m"))  # fmt: skip
+    bus.publish(MergeConflictDetected(submission_id="s1", agent_id="A", files=["f.py"],
+                                      entities=["f.py::x", "f.py::y"]))  # fmt: skip
+    bus.publish(ResolverFinished(submission_id="s1", resolved=True))
+    bus.publish(VerificationFinished(submission_id="s1", agent_id="A", passed=True, returncode=0,
+                                     duration_ms=5))  # fmt: skip
+    bus.publish(MergeAccepted(submission_id="s1", agent_id="A", commit="m1", target_branch="main"))
+    bus.publish(MergeRejected(submission_id="s2", agent_id="A", reason="tests failed",
+                              details="1 failed"))  # fmt: skip
+    rows = db.query(
+        "SELECT id, status, merged_commit, conflict_entities, resolved_by_resolver, test_passed,"
+        " reason FROM merges ORDER BY id"
+    )
+    assert [tuple(r) for r in rows] == [
+        ("s1", "accepted", "m1", "f.py::x,f.py::y", 1, 1, None),
+        ("s2", "rejected", None, None, None, None, "tests failed"),
+    ]
+
+
+def test_pending_row_settled_when_delivered_as_confirmed() -> None:
+    db, bus = _setup()
+    _stale(bus, "v2")  # recorded as pending
+    bus.publish(
+        NoticeDelivered(agent_id="A", call_id="c9", kind=StalenessKind.CONFIRMED, entity_id="e",
+                        new_version="v2")
+    )  # fmt: skip
+    assert tuple(db.query("SELECT kind, notified, notified_call_id FROM staleness_events")[0]) == (
+        "pending", 1, "c9",
+    )  # fmt: skip

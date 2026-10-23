@@ -3,7 +3,7 @@
 Differences from the DEVELOPMENT.md §6 sketch (docs/decisions/0006-runs-and-worktrees.md):
 rows carry a ``run_id`` because agent ids repeat across runs, and ``model_calls`` points at
 its JSONL ``log_path`` (request and response live in the same record). Tables for later
-phases (merges, tasks) arrive with their own migrations.
+phases (tasks) arrive with their own migrations.
 """
 
 MIGRATIONS: list[str] = [
@@ -87,5 +87,25 @@ MIGRATIONS: list[str] = [
         released_ts TEXT
     );
     CREATE INDEX idx_claims_active ON claims (run_id, entity_id, released_ts);
+    """,
+    # 3: phase 4, merge queue
+    """
+    CREATE TABLE merges (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        head_commit TEXT NOT NULL,
+        message TEXT NOT NULL,
+        status TEXT NOT NULL,
+        reason TEXT,
+        merged_commit TEXT,
+        conflict_entities TEXT,
+        resolved_by_resolver INTEGER,
+        test_passed INTEGER,
+        details TEXT,
+        ts TEXT NOT NULL,
+        finished_ts TEXT
+    );
     """,
 ]

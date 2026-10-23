@@ -9,14 +9,27 @@ from gitforge.events.models import (
     EngineError,
     EntityChanged,
     Event,
+    MergeAccepted,
+    MergeConflictDetected,
+    MergeRejected,
     ModelCallLogged,
     ModelCallPerceived,
     NoticeDelivered,
     NoticeDropped,
+    ResolverFinished,
     RunStarted,
     StalenessDetected,
+    StalenessKind,
+    VerificationFinished,
+    WorkSubmitted,
 )
 from gitforge.store.db import Database
+
+
+def _is_predicted(kind: StalenessKind) -> int:
+    """Rows match a delivered notice by its dedup key: a pending change that landed before
+    delivery is delivered as confirmed but still settles the pending row."""
+    return int(kind is StalenessKind.PREDICTED)
 
 
 def active_claims(db: Database, run_id: str | None = None) -> list[tuple[str, str, str, str]]:
@@ -87,17 +100,19 @@ class Recorder:
             case NoticeDelivered():
                 db.execute(
                     "UPDATE staleness_events SET notified = 1, notified_call_id = ?"
-                    " WHERE run_id = ? AND kind = ? AND agent_id = ? AND entity_id = ?"
-                    " AND new_version IS ? AND notified = 0 AND dropped_reason IS NULL",
-                    (event.call_id, run, event.kind, event.agent_id, event.entity_id,
+                    " WHERE run_id = ? AND (kind = 'predicted') = ? AND agent_id = ?"
+                    " AND entity_id = ? AND new_version IS ? AND notified = 0"
+                    " AND dropped_reason IS NULL",
+                    (event.call_id, run, _is_predicted(event.kind), event.agent_id, event.entity_id,
                      event.new_version),
                 )  # fmt: skip
             case NoticeDropped():
                 db.execute(
                     "UPDATE staleness_events SET dropped_reason = ?"
-                    " WHERE run_id = ? AND kind = ? AND agent_id = ? AND entity_id = ?"
-                    " AND new_version IS ? AND notified = 0 AND dropped_reason IS NULL",
-                    (event.reason, run, event.kind, event.agent_id, event.entity_id,
+                    " WHERE run_id = ? AND (kind = 'predicted') = ? AND agent_id = ?"
+                    " AND entity_id = ? AND new_version IS ? AND notified = 0"
+                    " AND dropped_reason IS NULL",
+                    (event.reason, run, _is_predicted(event.kind), event.agent_id, event.entity_id,
                      event.new_version),
                 )  # fmt: skip
             case ClaimAcquired():
@@ -110,6 +125,40 @@ class Recorder:
                     "UPDATE claims SET released_ts = ?"
                     " WHERE run_id = ? AND agent_id = ? AND entity_id = ? AND released_ts IS NULL",
                     (event.ts, run, event.agent_id, event.entity_id),
+                )
+            case WorkSubmitted():
+                db.execute(
+                    "INSERT INTO merges (id, run_id, agent_id, branch, head_commit, message,"
+                    " status, ts) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+                    (event.submission_id, run, event.agent_id, event.branch, event.commit,
+                     event.message, event.ts),
+                )  # fmt: skip
+            case MergeConflictDetected():
+                db.execute(
+                    "UPDATE merges SET conflict_entities = ? WHERE id = ?",
+                    (",".join(event.entities), event.submission_id),
+                )
+            case ResolverFinished():
+                db.execute(
+                    "UPDATE merges SET resolved_by_resolver = ? WHERE id = ?",
+                    (int(event.resolved), event.submission_id),
+                )
+            case VerificationFinished():
+                db.execute(
+                    "UPDATE merges SET test_passed = ? WHERE id = ?",
+                    (int(event.passed), event.submission_id),
+                )
+            case MergeAccepted():
+                db.execute(
+                    "UPDATE merges SET status = 'accepted', merged_commit = ?, finished_ts = ?"
+                    " WHERE id = ?",
+                    (event.commit, event.ts, event.submission_id),
+                )
+            case MergeRejected():
+                db.execute(
+                    "UPDATE merges SET status = 'rejected', reason = ?, details = ?,"
+                    " finished_ts = ? WHERE id = ?",
+                    (event.reason, event.details, event.ts, event.submission_id),
                 )
             case EngineError():
                 db.execute(
