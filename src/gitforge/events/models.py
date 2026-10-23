@@ -136,6 +136,56 @@ class NoticeDropped(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class WorkSubmitted(Event):
+    submission_id: str
+    agent_id: str
+    branch: str
+    commit: str
+    message: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class MergeConflictDetected(Event):
+    submission_id: str
+    agent_id: str
+    files: list[str]
+    entities: list[str]  # entity ids changed on both sides
+
+
+@dataclass(frozen=True, kw_only=True)
+class ResolverFinished(Event):
+    submission_id: str
+    resolved: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class VerificationFinished(Event):
+    submission_id: str
+    agent_id: str
+    passed: bool
+    returncode: int | None
+    duration_ms: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class MergeAccepted(Event):
+    submission_id: str
+    agent_id: str
+    commit: str
+    target_branch: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class MergeRejected(Event):
+    """Not landed: tests failed, an unresolved conflict, or landing was blocked."""
+
+    submission_id: str
+    agent_id: str
+    reason: str
+    details: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class EngineError(Event):
     """A component failed. Logged instead of crashing the run (no silent failures)."""
 
