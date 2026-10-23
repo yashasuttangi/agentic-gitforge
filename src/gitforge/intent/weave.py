@@ -141,3 +141,16 @@ class WeaveCoordinator:
         if result.returncode != 0:
             raise WeaveError(f"weave experimental {' '.join(args)} failed: {output.strip()}")
         return output
+
+
+def is_repo_configured(repo: Path) -> bool:
+    """True if ``git merge`` in ``repo`` uses Weave for Python files (``gitforge init`` done)."""
+    driver = subprocess.run(
+        ["git", "config", "--get", "merge.weave.driver"],
+        cwd=repo, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    attr = subprocess.run(
+        ["git", "check-attr", "merge", "--", "probe.py"],
+        cwd=repo, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    return bool(driver.stdout.strip()) and attr.stdout.strip().endswith(": merge: weave")

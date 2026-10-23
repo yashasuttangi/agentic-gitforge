@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -68,3 +69,13 @@ def edit_file(path: Path, old: str, new: str) -> None:
 requires_weave = pytest.mark.skipif(
     shutil.which("weave") is None, reason="Weave is not installed (brew install weave)"
 )
+
+
+TEST_COMMAND = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")
+"""The sample repo's own tests, run with this interpreter (has pytest installed)."""
+
+
+def commit_all(cwd: Path, message: str) -> str:
+    git(cwd, "add", "-A")
+    git(cwd, "commit", "-qm", message)
+    return git(cwd, "rev-parse", "HEAD")

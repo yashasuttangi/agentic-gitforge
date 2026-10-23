@@ -14,6 +14,7 @@ from gitforge.config import STATE_DIR
 from gitforge.workspace.git import Git
 
 EXCLUDE_ENTRY = f"/{STATE_DIR.as_posix()}/"
+INTEGRATION_DIR = "_integration"  # agent ids start alphanumeric, so this never clashes
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,14 @@ class WorktreeManager:
         path = self.root / agent_id
         self.git.run("worktree", "add", "-b", branch, str(path), base_commit)
         return Worktree(agent_id=agent_id, path=path, branch=branch, base_commit=base_commit)
+
+    def create_integration(self, base_ref: str) -> Path:
+        """A detached worktree where the merge queue merges and tests (never checked out
+        on a branch, so it never blocks the user's checkout)."""
+        exclude_state_dir(self.repo)
+        path = self.root / INTEGRATION_DIR
+        self.git.run("worktree", "add", "--detach", str(path), self.git.rev_parse(base_ref))
+        return path
 
     def remove(self, worktree: Worktree) -> None:
         """Remove the worktree directory. The branch (the agent's work) is kept."""
