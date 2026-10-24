@@ -13,7 +13,7 @@ dropped (with an event) if its cause no longer holds.
 
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from gitforge.events.bus import EventBus
 from gitforge.events.models import (
@@ -130,10 +130,9 @@ class StalenessEngine:
         with self._lock:
             agent = self._agents[agent_id]
             queued, agent.queued = list(agent.queued.values()), {}
-            for notice in queued:
-                reason = self._invalid_reason(agent, notice)
-                if reason is None:
-                    notice = replace(notice, seen_version=agent.context[notice.entity_id])
+            for queued_notice in queued:
+                notice, reason = self._current_form(agent, queued_notice)
+                if notice is not None:
                     self._notified.add(notice.key)
                     delivered.append(notice)
                     events.append(
@@ -149,9 +148,9 @@ class StalenessEngine:
                     events.append(
                         NoticeDropped(
                             agent_id=agent_id,
-                            kind=notice.kind,
-                            entity_id=notice.entity_id,
-                            new_version=notice.new_version,
+                            kind=queued_notice.kind,
+                            entity_id=queued_notice.entity_id,
+                            new_version=queued_notice.new_version,
                             reason=reason,
                         )
                     )
@@ -201,13 +200,18 @@ class StalenessEngine:
     def _check_everyone(self, entity_id: str) -> list[Notice]:
         return [n for agent_id in self._agents for n in self._check(agent_id, entity_id)]
 
-    def _invalid_reason(self, agent: _Agent, notice: Notice) -> str | None:
+    def _current_form(self, agent: _Agent, notice: Notice) -> tuple[Notice | None, str]:
+        """The notice as it should be delivered now, or ``None`` and why it is dropped.
+
+        The cause is re-read at delivery: e.g. a pending change that has since landed on the
+        target branch is reported as confirmed (same key, so still delivered once).
+        """
         if notice.entity_id not in agent.context:
-            return "entity left the agent's context"
-        current = self._stale_causes(notice.agent_id, notice.entity_id)
-        if not any(c.key == notice.key for c in current):
-            return "cause no longer holds"
-        return None
+            return None, "entity left the agent's context"
+        for cause in self._stale_causes(notice.agent_id, notice.entity_id):
+            if cause.key == notice.key:
+                return cause, ""
+        return None, "cause no longer holds"
 
     def _emit_detected(self, notices: list[Notice]) -> list[Notice]:
         self._publish(

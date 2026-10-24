@@ -249,3 +249,12 @@ def test_no_claim_overlap_missed_and_no_duplicate_warning(operations: list[tuple
                 for holder in claims[e] - {agent}:
                     assert (agent, e, f"claimed-by:{holder}") in delivered
     assert len(delivered) == len(set(delivered))
+
+
+def test_pending_that_lands_before_delivery_is_reported_as_confirmed() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})
+    engine.record_change("B", E, "v1", "v2")
+    engine.record_main_change(E, "v1", "v2")  # B's change merged before A's next call
+    [notice] = engine.take_notices("A")
+    assert (notice.kind, notice.cause_agent_id) == (StalenessKind.CONFIRMED, None)
