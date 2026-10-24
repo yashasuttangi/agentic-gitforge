@@ -57,3 +57,40 @@ def test_coordinator_option() -> None:
     assert config.coordinator == "memory"
     with pytest.raises(ConfigError, match="coordinator must be one of"):
         parse_run_config({"repo": ".", "coordinator": "redis", "agents": agents}, Path("."))
+
+
+def test_merge_section(tmp_path: Path) -> None:
+    agents = [{"id": "a", "task": "t", "preset": "p"}]
+    default = parse_run_config({"repo": ".", "agents": agents}, tmp_path).merge
+    assert (default.engine, default.verify_command, default.resolver) == (
+        "weave", ("python", "-m", "pytest", "-q"), None,
+    )  # fmt: skip
+    merge = {"engine": "git", "verify": ["make", "test"], "timeout": 30,
+             "resolver": {"script": "resolve.yaml"}}  # fmt: skip
+    config = parse_run_config({"repo": ".", "agents": agents, "merge": merge}, tmp_path).merge
+    assert (config.engine, config.verify_command, config.verify_timeout_s) == (
+        "git", ("make", "test"), 30.0,
+    )  # fmt: skip
+    assert config.resolver is not None
+    assert (config.resolver.id, config.resolver.script) == ("resolver", tmp_path / "resolve.yaml")
+
+
+@pytest.mark.parametrize(
+    ("merge", "message"),
+    [
+        ({"engine": "svn"}, "merge.engine must be one of"),
+        ({"verify": "pytest"}, "non-empty list of strings"),
+        ({"resolver": {"id": "a", "preset": "p", "task": "t"}}, "clashes with an agent id"),
+        ({"retries": 3}, "unknown keys"),
+    ],
+)
+def test_invalid_merge_section(merge: dict[str, object], message: str) -> None:
+    agents = [{"id": "a", "task": "t", "preset": "p"}]
+    with pytest.raises(ConfigError, match=message):
+        parse_run_config({"repo": ".", "agents": agents, "merge": merge}, Path("."))
+
+
+def test_agent_ids_must_start_alphanumeric() -> None:
+    agents = [{"id": "_hidden", "task": "t", "preset": "p"}]
+    with pytest.raises(ConfigError, match="invalid agent id"):
+        parse_run_config({"repo": ".", "agents": agents}, Path("."))

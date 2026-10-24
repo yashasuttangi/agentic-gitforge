@@ -21,6 +21,12 @@ Example::
         task: Make calculate_tax round half up.
       - id: bot-1
         script: scripts/bot-1.yaml        # scripted fake agent
+    merge:
+      engine: weave                       # or "git" (plain git merge drivers)
+      verify: [python, -m, pytest, -q]    # test command run on every merge result
+      timeout: 600
+      resolver:                           # optional agent for same-entity conflicts
+        preset: claude-code
 """
 
 import re
@@ -37,10 +43,14 @@ from gitforge.perception.matcher import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_HITS
 STATE_DIR = Path(".gitforge")
 """Per-project runtime data (logs, worktrees, database), relative to the project root."""
 
-AGENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-"""Agent ids become URL segments, branch names and directory names."""
+AGENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+"""Agent ids become URL segments, branch names and directory names. They start with a letter
+or digit, so they never collide with GitForge's own directories (e.g. ``_integration``)."""
 
 COORDINATORS = ("weave", "memory")
+MERGE_ENGINES = ("weave", "git")
+DEFAULT_VERIFY_COMMAND = ("python", "-m", "pytest", "-q")
+RESOLVER_ID = "resolver"
 """Claim stores: Weave in the main repo, or in-memory (tests, machines without Weave)."""
 
 FAKE_UPSTREAM = "fake"
@@ -83,6 +93,14 @@ class AgentConfig:
 
 
 @dataclass(frozen=True)
+class MergeSettings:
+    engine: str = "weave"
+    verify_command: tuple[str, ...] = DEFAULT_VERIFY_COMMAND
+    verify_timeout_s: float = 600.0
+    resolver: AgentConfig | None = None
+
+
+@dataclass(frozen=True)
 class RunConfig:
     repo: Path
     agents: tuple[AgentConfig, ...]
@@ -90,6 +108,7 @@ class RunConfig:
     coordinator: str = "weave"
     proxy: ProxySettings = field(default_factory=ProxySettings)
     perception: PerceptionSettings = field(default_factory=PerceptionSettings)
+    merge: MergeSettings = field(default_factory=MergeSettings)
 
 
 def load_run_config(path: Path) -> RunConfig:
@@ -105,7 +124,9 @@ def load_run_config(path: Path) -> RunConfig:
 
 def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
     _check_keys(
-        "run file", data, {"repo", "target_branch", "coordinator", "proxy", "perception", "agents"}
+        "run file",
+        data,
+        {"repo", "target_branch", "coordinator", "proxy", "perception", "agents", "merge"},
     )
     if "repo" not in data:
         raise ConfigError("run file: 'repo' is required")
@@ -139,6 +160,29 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
         coordinator=coordinator,
         proxy=proxy,
         perception=PerceptionSettings(**perception_data),
+        merge=_parse_merge(dict(data.get("merge") or {}), base_dir, set(ids)),
+    )
+
+
+def _parse_merge(data: dict[str, Any], base_dir: Path, agent_ids: set[str]) -> MergeSettings:
+    _check_keys("merge", data, {"engine", "verify", "timeout", "resolver"})
+    engine = str(data.get("engine", "weave"))
+    if engine not in MERGE_ENGINES:
+        raise ConfigError(f"merge.engine must be one of {MERGE_ENGINES}, got {engine!r}")
+    verify = data.get("verify", list(DEFAULT_VERIFY_COMMAND))
+    if not isinstance(verify, list) or not verify or not all(isinstance(v, str) for v in verify):
+        raise ConfigError("merge.verify must be a non-empty list of strings")
+    resolver = None
+    if data.get("resolver") is not None:
+        resolver_data = {"id": RESOLVER_ID, "task": "(resolution prompt)", **data["resolver"]}
+        resolver = _parse_agent(resolver_data, base_dir)
+        if resolver.id in agent_ids:
+            raise ConfigError(f"resolver id {resolver.id!r} clashes with an agent id")
+    return MergeSettings(
+        engine=engine,
+        verify_command=tuple(verify),
+        verify_timeout_s=float(data.get("timeout", 600)),
+        resolver=resolver,
     )
 
 
@@ -149,7 +193,9 @@ def _parse_agent(data: Any, base_dir: Path) -> AgentConfig:
     agent_id = str(data.get("id", ""))
     _check_keys(f"agent {agent_id or '?'}", data, allowed)
     if not AGENT_ID_PATTERN.match(agent_id):
-        raise ConfigError(f"invalid agent id {agent_id!r} (letters, digits, '-', '_')")
+        raise ConfigError(
+            f"invalid agent id {agent_id!r} (letters, digits, '-', '_'; starting alphanumeric)"
+        )
 
     launchers = [k for k in ("preset", "command", "script") if data.get(k) is not None]
     if len(launchers) != 1:
