@@ -7,8 +7,10 @@ Run as ``python -m gitforge.agents.scripted <script.yaml>`` inside a worktree, w
       - prompt: Fix the bulk discount.      # send a model call...
         files: [shop/pricing.py]            # ...showing these files (cat -n style)
       - edit: {file: shop/pricing.py, old: "a", new: "b"}
+      - write: {file: shop/pricing.py, content: "..."}             # replace a whole file
       - claim: {file: shop/pricing.py, entity: calculate_price}   # via GitForge's MCP endpoint
       - release: {file: shop/pricing.py, entity: calculate_price}
+      - submit: {message: Add discount, expect: REJECTED}         # expect: prefix check
       - signal: dev-1-edited                # create a signal for other agents
       - wait: dev-1-edited                  # block until a signal exists
       - sleep: 0.5
@@ -54,10 +56,19 @@ class ScriptedAgent:
                 self.prompt(str(step["prompt"]), [str(f) for f in step.get("files", [])])
             elif "edit" in step:
                 self.edit(**step["edit"])
+            elif "write" in step:
+                (self.workdir / step["write"]["file"]).write_text(step["write"]["content"])
+                print(json.dumps({"step": "write", "file": step["write"]["file"]}))
             elif "claim" in step:
-                self.call_tool("claim_entity", step["claim"])
+                self.call_tool("claim_entity", _entity_args(step["claim"]))
             elif "release" in step:
-                self.call_tool("release_entity", step["release"])
+                self.call_tool("release_entity", _entity_args(step["release"]))
+            elif "submit" in step:
+                spec = step["submit"]
+                text = self.call_tool("submit_work", {"message": str(spec.get("message", ""))})
+                expected = spec.get("expect")
+                if expected and not text.startswith(str(expected)):
+                    raise AssertionError(f"submit_work: expected {expected!r}, got {text!r}")
             elif "signal" in step:
                 self.signal(str(step["signal"]))
             elif "wait" in step:
@@ -92,23 +103,22 @@ class ScriptedAgent:
         path.write_text(text.replace(old, new, 1))
         print(json.dumps({"step": "edit", "file": file}))
 
-    def call_tool(self, tool: str, target: dict[str, str]) -> str:
-        """Call a GitForge MCP tool with ``{file, entity}`` and return its text result."""
+    def call_tool(self, tool: str, arguments: dict[str, str]) -> str:
+        """Call a GitForge MCP tool and return its text result."""
         if self.mcp_url is None:
-            raise RuntimeError(f"{MCP_URL_ENV} is not set; claims need GitForge's MCP endpoint")
+            raise RuntimeError(f"{MCP_URL_ENV} is not set; tools need GitForge's MCP endpoint")
         self._rpc_id += 1
-        arguments = {"file_path": target["file"], "entity_name": target["entity"]}
         message = {
             "jsonrpc": "2.0",
             "id": self._rpc_id,
             "method": "tools/call",
             "params": {"name": tool, "arguments": arguments},
         }
-        response = self.client.post(self.mcp_url, json=message)
+        response = self.client.post(self.mcp_url, json=message, timeout=None)
         response.raise_for_status()
         result: dict[str, Any] = response.json()["result"]
         text = str(result["content"][0]["text"])
-        print(json.dumps({"step": tool, "entity": target["entity"], "result": text}))
+        print(json.dumps({"step": tool, "arguments": arguments, "result": text}))
         return text
 
     def signal(self, name: str) -> None:
@@ -121,6 +131,10 @@ class ScriptedAgent:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"signal {name!r} not received within {timeout_s}s")
             time.sleep(0.05)
+
+
+def _entity_args(target: dict[str, str]) -> dict[str, str]:
+    return {"file_path": target["file"], "entity_name": target["entity"]}
 
 
 def main(argv: list[str]) -> int:

@@ -1,9 +1,10 @@
 """Wires the engine together for one ``gitforge run``.
 
 worktrees ──► watchers ──► tracker ──► staleness engine ◄── branch monitor (target branch)
-                     └──► perception (per-agent index)        ▲   ▲
-agents ──► proxy ──► StalenessHook: perceive ─► engine ───────┘   │
-      └──► MCP endpoint ──► claim service ──► coordinator (Weave) ┘
+                     └──► perception (per-agent index)        ▲   ▲                 ▲
+agents ──► proxy ──► StalenessHook: perceive ─► engine ───────┘   │                 │ lands
+      └──► MCP endpoint ─┬► claim service ──► coordinator (Weave) ┘                 │
+                         └► submit_work ──► merge queue: merge ─► resolve ─► test ─┘
 every component ──► event bus ──► SQLite recorder
 """
 
@@ -20,8 +21,14 @@ from fastapi import FastAPI
 
 from gitforge.agents.presets import LaunchContext, build_command
 from gitforge.agents.runner import AgentProcess, AgentRunner
-from gitforge.config import FAKE_UPSTREAM, STATE_DIR, ProxySettings, RunConfig
-from gitforge.entities.parser import parse_source
+from gitforge.config import (
+    FAKE_UPSTREAM,
+    STATE_DIR,
+    AgentConfig,
+    MergeSettings,
+    ProxySettings,
+    RunConfig,
+)
 from gitforge.entities.versions import VersionStore
 from gitforge.events.bus import EventBus, EventCollector
 from gitforge.events.models import (
@@ -31,6 +38,8 @@ from gitforge.events.models import (
     EngineError,
     EntityChanged,
     MainUpdated,
+    MergeAccepted,
+    MergeRejected,
     ModelCallLogged,
     NoticeDelivered,
     NoticeDropped,
@@ -41,6 +50,10 @@ from gitforge.intent.claims import ClaimService, resolve_entity
 from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
 from gitforge.intent.weave import WeaveCoordinator, require_weave
 from gitforge.mcp.tools import build_server
+from gitforge.merge.engine import GitMergeEngine, MergeEngine, WeaveMergeEngine
+from gitforge.merge.queue import MergeQueue
+from gitforge.merge.resolver import AgentResolver
+from gitforge.merge.submit import SubmissionService
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.app import create_app
 from gitforge.proxy.calllog import CallLogWriter
@@ -50,10 +63,11 @@ from gitforge.proxy.providers import get_adapter
 from gitforge.staleness.engine import StalenessEngine
 from gitforge.store.db import Database, default_db_path
 from gitforge.store.recorder import Recorder
+from gitforge.verify.tests import CommandVerifier
 from gitforge.workspace.git import Git
-from gitforge.workspace.tracker import ChangeTracker, EntityChange, is_tracked_source
+from gitforge.workspace.tracker import ChangeTracker, EntityChange, entity_changes_between
 from gitforge.workspace.watcher import BranchMonitor, WorktreeWatcher
-from gitforge.workspace.worktrees import Worktree, WorktreeManager
+from gitforge.workspace.worktrees import INTEGRATION_DIR, Worktree, WorktreeManager
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +91,14 @@ class RunSummary:
     errors: int
     claims: int
     predicted: int
+    merges_accepted: int
+    merges_rejected: int
+
+
+def make_merge_engine(settings: MergeSettings, repo: Path, workdir: Path) -> MergeEngine:
+    if settings.engine == "weave":
+        return WeaveMergeEngine(repo, workdir)  # raises unless `gitforge init` was run
+    return GitMergeEngine(repo, workdir)
 
 
 def make_coordinator(kind: str, repo: Path) -> Coordinator:
@@ -109,17 +131,28 @@ class Forge:
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
 
+        proxy = config.proxy
+        self.runner = AgentRunner(f"http://{proxy.host}:{proxy.port}", self.run_dir)
+
         self.agent_worktrees: dict[str, Worktree] = {}
         self.watchers: list[WorktreeWatcher] = []
         self.monitor: BranchMonitor | None = None
         self.processes: dict[str, AgentProcess] = {}
+        self.merge_queue: MergeQueue | None = None
+        self.submissions: SubmissionService | None = None
 
     # --- setup ----------------------------------------------------------------
 
     def prepare(self) -> None:
         """Create worktrees and indexes and start watching. No agents run yet."""
+        # Fail fast on bad configuration, before touching git.
         for agent in self.config.agents:
-            build_command(agent, _PLACEHOLDER_CONTEXT)  # fail fast, before touching git
+            build_command(agent, _PLACEHOLDER_CONTEXT)
+        if self.config.merge.resolver is not None:
+            build_command(self.config.merge.resolver, _PLACEHOLDER_CONTEXT)
+        merge_engine = make_merge_engine(
+            self.config.merge, self.repo, self.worktrees.root / INTEGRATION_DIR
+        )
         base = self.git.rev_parse(self.config.target_branch)
         self.bus.publish(
             RunStarted(
@@ -141,6 +174,39 @@ class Forge:
             self.watchers.append(watcher)
         self.monitor = BranchMonitor(self.repo, self.config.target_branch, self.on_main_commit)
         self.monitor.start()
+        self._start_merge_queue(merge_engine, base)
+
+    def _start_merge_queue(self, engine: MergeEngine, base: str) -> None:
+        settings = self.config.merge
+        self.worktrees.create_integration(base)
+        resolver = None
+        if settings.resolver is not None:
+            timeout = settings.verify_timeout_s
+
+            def launch(agent: AgentConfig, workdir: Path) -> int:
+                return self.runner.run(agent, workdir, timeout)
+
+            resolver = AgentResolver(settings.resolver, launch)
+        self.merge_queue = MergeQueue(
+            self.repo,
+            self.config.target_branch,
+            engine,
+            CommandVerifier(settings.verify_command, settings.verify_timeout_s),
+            self.bus,
+            resolver=resolver,
+            intents={agent.id: agent.task for agent in self.config.agents},
+            on_landed=self._on_landed,
+        )
+        self.merge_queue.start()
+        self.submissions = SubmissionService(
+            self.merge_queue, self.agent_worktrees, self.config.target_branch
+        )
+        self.mcp = build_server(self.claims, self._resolve_entity, submit=self.submit_work)
+
+    def submit_work(self, agent_id: str, message: str) -> str:
+        """The ``submit_work`` tool: commit, merge, test, land; returns the agent's report."""
+        assert self.submissions is not None
+        return self.submissions.describe(agent_id, self.submissions.submit(agent_id, message))
 
     def build_proxy(self, transport: httpx.AsyncBaseTransport | None = None) -> uvicorn.Server:
         proxy = self.config.proxy
@@ -192,16 +258,10 @@ class Forge:
     def on_main_commit(self, old: str, new: str) -> None:
         """The target branch moved: record entity changes on it."""
         try:
-            changed: dict[str, str | None] = {}
-            for file in filter(is_tracked_source, self.git.changed_files(old, new)):
-                before = self._versions_at(old, file)
-                after = self._versions_at(new, file)
-                for entity_id in sorted(before.keys() | after.keys()):
-                    if before.get(entity_id) != after.get(entity_id):
-                        changed[entity_id] = after.get(entity_id)
-                        self.engine.record_main_change(
-                            entity_id, before.get(entity_id), after.get(entity_id)
-                        )
+            changes = entity_changes_between(self.git, old, new, self.versions)
+            for entity_id, (before, after) in changes.items():
+                self.engine.record_main_change(entity_id, before, after)
+            changed = {entity_id: after for entity_id, (_, after) in changes.items()}
             self.bus.publish(MainUpdated(old_commit=old, new_commit=new, changed=changed))
         except Exception as exc:
             log.exception("failed to process target branch update %s..%s", old, new)
@@ -234,11 +294,9 @@ class Forge:
                     serve.result()  # re-raise startup errors (e.g. port in use)
                     raise RuntimeError("proxy exited during startup")
                 await asyncio.sleep(0.05)
-            proxy = self.config.proxy
-            runner = AgentRunner(f"http://{proxy.host}:{proxy.port}", self.run_dir)
             for agent in self.config.agents:
                 worktree = self.agent_worktrees[agent.id]
-                self.processes[agent.id] = runner.start(agent, worktree)
+                self.processes[agent.id] = self.runner.start(agent, worktree.path)
                 self.bus.publish(
                     AgentStarted(
                         run_id=self.run_id,
@@ -250,6 +308,8 @@ class Forge:
                     )
                 )
             await self._wait_for_agents()
+            if self.merge_queue is not None:
+                await asyncio.to_thread(self.merge_queue.drain)  # proxy stays up for the resolver
         finally:
             for process in self.processes.values():
                 process.terminate()
@@ -261,6 +321,8 @@ class Forge:
     def shutdown(self) -> None:
         """Stop watchers and the monitor after a final sync. Worktrees and branches are kept;
         claims are released."""
+        if self.merge_queue is not None:
+            self.merge_queue.stop()
         self.sync()
         for agent_id in self.agent_worktrees:
             self.claims.release_all(agent_id)
@@ -283,6 +345,8 @@ class Forge:
             errors=len(c.of(EngineError)),
             claims=len(c.of(ClaimAcquired)),
             predicted=sum(1 for e in c.of(StalenessDetected) if e.kind == "predicted"),
+            merges_accepted=len(c.of(MergeAccepted)),
+            merges_rejected=len(c.of(MergeRejected)),
         )
 
     # --- internals --------------------------------------------------------------
@@ -296,7 +360,17 @@ class Forge:
                     del running[agent_id]
                     self.bus.publish(AgentExited(agent_id=agent_id, returncode=code))
                     self.claims.release_all(agent_id)
+                    self._submit_leftovers(agent_id)
             await asyncio.sleep(0.1)
+
+    def _submit_leftovers(self, agent_id: str) -> None:
+        """Queue work an agent left unsubmitted when it exited (its outcome is recorded)."""
+        if self.submissions is not None and self.submissions.has_unsubmitted_work(agent_id):
+            self.submissions.submit_async(agent_id, f"Work left by {agent_id} when it exited")
+
+    def _on_landed(self) -> None:
+        if self.monitor is not None:
+            self.monitor.poll()  # notify other agents now, not at the next poll
 
     def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
         return resolve_entity(self.perception, agent_id, file_path, name)
@@ -314,14 +388,6 @@ class Forge:
             self.engine.record_change(
                 change.agent_id, change.entity_id, change.base_version, change.new_version
             )
-
-    def _versions_at(self, commit: str, file: str) -> dict[str, str]:
-        source = self.git.show_file(commit, file)
-        if source is None:
-            return {}
-        records = parse_source(source, file)
-        self.versions.add(records, source)
-        return {r.id: r.version for r in records}
 
 
 def run_log_path(repo: Path, run_id: str, agent_id: str) -> Path:

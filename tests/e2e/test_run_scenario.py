@@ -6,10 +6,33 @@ from pathlib import Path
 
 from gitforge.config import load_run_config
 from gitforge.forge import Forge, run_log_path
+from gitforge.intent.weave import setup_repo
 from gitforge.proxy.calllog import read_calls
 from gitforge.staleness.notices import OPEN_TAG
 
 SCENARIO = Path(__file__).parents[2] / "eval/scenarios/two-agent-collision"
+
+
+def prepare_scenario(name: str, repo: Path, tmp_path: Path) -> Path:
+    """Copy a scenario, point it at ``repo`` on a free port, and adapt it to this machine:
+    with Weave installed, run `gitforge init`'s setup; without it, use the fallbacks."""
+    scenario = tmp_path / name
+    shutil.copytree(SCENARIO.parent / name, scenario)
+    run_file = scenario / "run.yaml"
+    text = (
+        run_file.read_text()
+        .replace("repo: ../../../../shop", f"repo: {repo}")
+        .replace("port: 8787", f"port: {_free_port()}")
+    )
+    if shutil.which("weave"):
+        setup_repo(repo)
+    else:
+        text = text.replace("coordinator: weave", "coordinator: memory")
+        text = text.replace("engine: weave", "engine: git")
+        if "merge:" not in text:
+            text += "merge:\n  engine: git\n"
+    run_file.write_text(text)
+    return run_file
 
 
 def _free_port() -> int:
@@ -47,17 +70,7 @@ def test_predicted_claim_scenario(git_repo: Path, tmp_path: Path) -> None:
     """Phase 3 done criterion: the predicted warning arrives before the conflicting write."""
     from gitforge.events.models import EntityChanged, NoticeDelivered, StalenessKind
 
-    scenario = tmp_path / "scenario"
-    shutil.copytree(SCENARIO.parent / "predicted-claim", scenario)
-    run_file = scenario / "run.yaml"
-    coordinator = "weave" if shutil.which("weave") else "memory"
-    run_file.write_text(
-        run_file.read_text()
-        .replace("repo: ../../../../shop", f"repo: {git_repo}")
-        .replace("port: 8787", f"port: {_free_port()}")
-        .replace("coordinator: weave", f"coordinator: {coordinator}")
-    )
-
+    run_file = prepare_scenario("predicted-claim", git_repo, tmp_path)
     forge = Forge(load_run_config(run_file), run_id="e2e")
     summary = forge.run()
     logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2")}

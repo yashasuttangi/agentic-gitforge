@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from gitforge.config import AgentConfig, RunConfig
+from gitforge.config import AgentConfig, MergeSettings, RunConfig
 from gitforge.forge import Forge
 from tests.conftest import requires_weave
 from tests.integration.test_collision import PRICING, Agent, RecordingUpstream, _last_block
@@ -19,7 +19,9 @@ PRICE = "shop/pricing.py::calculate_price"
 @pytest.fixture(params=["memory", pytest.param("weave", marks=requires_weave)])
 def forge(request: pytest.FixtureRequest, git_repo: Path) -> Iterator[Forge]:
     agents = tuple(AgentConfig(id=i, task="t", preset="claude-code") for i in ("dev-1", "dev-2"))
-    config = RunConfig(repo=git_repo, agents=agents, coordinator=request.param)
+    config = RunConfig(
+        repo=git_repo, agents=agents, coordinator=request.param, merge=MergeSettings(engine="git")
+    )
     forge = Forge(config, run_id="test")
     forge.prepare()
     yield forge

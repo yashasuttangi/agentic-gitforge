@@ -121,6 +121,7 @@ def run(
 ) -> None:
     """Run agents in parallel worktrees with perception and staleness notices."""
     from gitforge.forge import Forge
+    from gitforge.merge.engine import MergeSetupError
 
     try:
         config = load_run_config(run_file)
@@ -130,7 +131,11 @@ def run(
     console.print(f"Run [bold]{forge.run_id}[/] on {config.repo} ({config.target_branch})")
     proxy = config.proxy
     console.print(f"Proxy: http://{proxy.host}:{proxy.port} -> {proxy.upstream_url}")
-    summary = forge.run()
+    try:
+        summary = forge.run()
+    except MergeSetupError as exc:
+        console.print(f"[red]cannot start:[/] {exc}")
+        raise typer.Exit(1) from exc
 
     table = Table(title=f"Run {summary.run_id}", title_justify="left")
     table.add_column("Metric")
@@ -144,6 +149,8 @@ def run(
     table.add_row("notices dropped", str(summary.notices_dropped))
     table.add_row("claims", str(summary.claims))
     table.add_row("predicted warnings", str(summary.predicted))
+    table.add_row("merges accepted", str(summary.merges_accepted))
+    table.add_row("merges rejected", str(summary.merges_rejected))
     table.add_row("engine errors", str(summary.errors))
     console.print(table)
     console.print(f"Worktrees: {forge.worktrees.root}")

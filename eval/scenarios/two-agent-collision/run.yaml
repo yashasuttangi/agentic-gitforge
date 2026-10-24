@@ -9,6 +9,8 @@
 repo: ../../../../shop
 target_branch: main
 coordinator: memory   # no claims in this scenario
+merge:
+  engine: git         # no merges in this scenario; avoids needing `gitforge init`
 proxy:
   port: 8787
   upstream: fake

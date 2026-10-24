@@ -7,17 +7,18 @@ from pathlib import Path
 
 from gitforge.agents.presets import LaunchContext, build_command
 from gitforge.config import AgentConfig
-from gitforge.workspace.worktrees import Worktree
 
 RUN_DIR_ENV = "GITFORGE_RUN_DIR"
 AGENT_ID_ENV = "GITFORGE_AGENT_ID"
 MCP_URL_ENV = "GITFORGE_MCP_URL"
+MCP_TOOL_TIMEOUT_ENV = "MCP_TOOL_TIMEOUT"  # Claude Code: MCP tool timeout in milliseconds
+DEFAULT_MCP_TOOL_TIMEOUT_MS = str(30 * 60 * 1000)
 
 
 @dataclass
 class AgentProcess:
     config: AgentConfig
-    worktree: Worktree
+    workdir: Path
     process: subprocess.Popen[bytes]
     log_path: Path
 
@@ -43,14 +44,15 @@ class AgentRunner:
         base = f"{self.proxy_url}/agents/{agent_id}"
         return LaunchContext(base_url=base, mcp_url=f"{base}/mcp")
 
-    def start(self, agent: AgentConfig, worktree: Worktree) -> AgentProcess:
-        """Start ``agent`` in its worktree; stdout and stderr go to ``<run_dir>/<id>.log``.
+    def start(self, agent: AgentConfig, workdir: Path) -> AgentProcess:
+        """Start ``agent`` in ``workdir``; stdout and stderr go to ``<run_dir>/<id>.log``.
 
         The agent gets ``ANTHROPIC_BASE_URL`` (its proxy prefix) and ``GITFORGE_MCP_URL``.
         """
         self.run_dir.mkdir(parents=True, exist_ok=True)
         ctx = self.context(agent.id)
         env = {
+            MCP_TOOL_TIMEOUT_ENV: DEFAULT_MCP_TOOL_TIMEOUT_MS,  # submit_work waits for tests
             **os.environ,
             "ANTHROPIC_BASE_URL": ctx.base_url,
             MCP_URL_ENV: ctx.mcp_url,
@@ -59,13 +61,22 @@ class AgentRunner:
             **agent.env,
         }
         log_path = self.run_dir / f"{agent.id}.log"
-        with log_path.open("wb") as log_file:
+        with log_path.open("ab") as log_file:
             process = subprocess.Popen(
                 build_command(agent, ctx),
-                cwd=worktree.path,
+                cwd=workdir,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
             )
-        return AgentProcess(agent, worktree, process, log_path)
+        return AgentProcess(agent, workdir, process, log_path)
+
+    def run(self, agent: AgentConfig, workdir: Path, timeout_s: float) -> int:
+        """Run ``agent`` to completion (e.g. the resolver); returns its exit code."""
+        process = self.start(agent, workdir)
+        try:
+            return process.process.wait(timeout_s)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            return -1

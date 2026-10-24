@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from gitforge.config import AgentConfig, RunConfig
+from gitforge.config import AgentConfig, MergeSettings, RunConfig
 from gitforge.events.models import StalenessKind
 from gitforge.forge import Forge
 from gitforge.proxy.fake_upstream import handle_request
@@ -51,7 +51,10 @@ class Agent:
 @pytest.fixture
 def forge(git_repo: Path) -> Iterator[Forge]:
     agents = tuple(AgentConfig(id=i, task="t", preset="claude-code") for i in ("dev-1", "dev-2"))
-    forge = Forge(RunConfig(repo=git_repo, agents=agents, coordinator="memory"), run_id="test")
+    config = RunConfig(
+        repo=git_repo, agents=agents, coordinator="memory", merge=MergeSettings(engine="git")
+    )
+    forge = Forge(config, run_id="test")
     forge.prepare()
     yield forge
     forge.shutdown()
