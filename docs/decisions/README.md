@@ -13,3 +13,4 @@ Number sequentially (`NNNN-short-title.md`). Supersede rather than rewrite old r
 | [0006](0006-runs-and-worktrees.md) | Runs, worktree layout, and run-scoped storage |
 | [0007](0007-staleness-rules.md) | How the staleness rules are evaluated |
 | [0008](0008-claims-via-gitforge-mcp.md) | Agents claim entities through GitForge's MCP endpoint, stored by Weave |
+| [0009](0009-merge-queue.md) | Merge queue: submit over MCP, merge in an integration worktree, land carefully |

@@ -26,7 +26,7 @@ Four layers, each answering one question:
 |---|---|---|
 | **Perception** | What has each model actually seen? | Local model proxy + line fingerprints + tree-sitter entity mapping |
 | **Intent** | What is each agent about to change? | Claims via GitForge's MCP endpoint, stored by Weave ([ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md)) |
-| **Merge** | How do parallel changes combine? | Weave merge driver; resolver agent for same-entity conflicts |
+| **Merge** | How do parallel changes combine? | Weave merge driver in a merge queue; resolver agent for same-entity conflicts ([ADR 0009](docs/decisions/0009-merge-queue.md)) |
 | **Verification** | Does the merged result work? | Merge queue: merge one at a time, run tests (+ screenshots for UI), reject on failure |
 
 Conflicts are caught at three points:
@@ -134,14 +134,24 @@ gitforge/
 │   │   └── diff.py             # entity-level diffs for notices
 │   ├── intent/
 │   │   ├── coordinator.py      # Coordinator protocol + in-memory fake
-│   │   ├── weave.py            # Weave-backed implementation
-│   │   ├── claims.py           # claim service: coordinator + events + engine
-│   │   └── mcp.py              # MCP endpoint agents use to claim entities
+│   │   ├── weave.py            # Weave CLI wrapper (claims, setup, version pin)
+│   │   └── claims.py           # claim service: coordinator + events + engine
+│   ├── mcp/
+│   │   ├── server.py           # minimal MCP server (Streamable HTTP, JSON), pluggable tools
+│   │   └── tools.py            # claim_entity / release_entity / list_claims / submit_work
 │   ├── staleness/
 │   │   ├── engine.py           # predicted / pending / confirmed, dedup
 │   │   └── notices.py          # notice rendering
-│   ├── merge/                  # (later) engine.py, queue.py, resolver.py
-│   ├── verify/                 # (later) tests.py, screenshots.py
+│   ├── merge/
+│   │   ├── engine.py           # MergeEngine protocol: git + Weave, in an integration worktree
+│   │   ├── conflicts.py        # entity-level conflicts from merge stages
+│   │   ├── resolver.py         # resolver agent for same-entity conflicts
+│   │   ├── landing.py          # careful fast-forward of the target branch
+│   │   ├── queue.py            # one-at-a-time merge queue
+│   │   └── submit.py           # agent submissions (commit, queue, report)
+│   ├── verify/
+│   │   ├── tests.py            # run the target repo's tests
+│   │   └── screenshots.py      # (later) Playwright before/after
 │   ├── agents/
 │   │   ├── runner.py           # launch agents with proxy env + worktree
 │   │   ├── presets.py          # built-in launchers (Claude Code)
@@ -208,6 +218,8 @@ changes(id, run_id, agent_id, entity_id, old_version, new_version, ts)
 staleness_events(id, run_id, kind, agent_id, entity_id, seen_version, new_version, cause_agent_id,
                  ts, notified, notified_call_id, dropped_reason)
 claims(id, run_id, agent_id, entity_id, ts, released_ts)
+merges(id, run_id, agent_id, branch, head_commit, message, status, reason, merged_commit,
+       conflict_entities, resolved_by_resolver, test_passed, details, ts, finished_ts)
 engine_errors(id, run_id, source, message, ts)
 ```
 
@@ -215,7 +227,6 @@ Planned:
 
 ```
 tasks(id, issue_id, agent_id, intent_text, status)                -- phase 7
-merges(id, agent_id, status, test_result, ts)                     -- phase 4
 ```
 
 The fingerprint index (`entities`, `line_index` in the original sketch) stays in memory: it is
@@ -305,12 +316,15 @@ The MCP endpoint passes the official MCP SDK client; a real Claude Code run is s
 **Checkpoint post:** "Warning AI agents about conflicts before they happen."
 
 ### Phase 4 — Merge and verify (weeks 8–9)
-- [ ] Merge queue: one agent branch at a time into the target branch
-- [ ] Weave merge, then run the target repo's tests
-- [ ] On failure: reject, send failure output back to the agent, re-queue
-- [ ] Same-entity conflicts routed to the resolver agent (both intents + both diffs)
+- [x] Merge queue: one agent branch at a time into the target branch
+- [x] Weave merge, then run the target repo's tests
+- [x] On failure: reject, send failure output back to the agent, re-queue
+- [x] Same-entity conflicts routed to the resolver agent (both intents + both diffs)
 
 **Done when:** a deliberately broken merge is rejected and the responsible agent receives the failure.
+**Status:** met by `eval/scenarios/broken-merge`; same-entity conflicts by `eval/scenarios/conflict-resolver`
+(end-to-end tests, real Weave). Agents submit with the `submit_work` MCP tool and wait for the outcome
+([ADR 0009](docs/decisions/0009-merge-queue.md)).
 **Checkpoint:** end-to-end pipeline demo.
 
 ### Phase 5 — Dashboard and v1.0 (week 10)
