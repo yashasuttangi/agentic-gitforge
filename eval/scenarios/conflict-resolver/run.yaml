@@ -1,0 +1,24 @@
+# Same-entity conflict routed to the resolver agent. $0: everything is scripted.
+#
+#   dev-1 and dev-2 both change the same line of calculate_price.
+#   dev-1 submits first -> ACCEPTED.
+#   dev-2 submits -> Weave reports a conflict in calculate_price -> the resolver gets both
+#   intents and both diffs, resolves it, tests pass -> ACCEPTED.
+#
+# Usage: gitforge init --repo ../shop && gitforge run eval/scenarios/conflict-resolver/run.yaml
+repo: ../../../../shop
+target_branch: main
+proxy:
+  port: 8787
+  upstream: fake
+merge:
+  verify: [python, -m, pytest, -q]
+  resolver:
+    script: resolver.yaml
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Validate quantities before pricing.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Reorder the price formula for readability.

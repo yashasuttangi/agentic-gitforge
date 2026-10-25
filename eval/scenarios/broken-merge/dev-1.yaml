@@ -1,0 +1,12 @@
+steps:
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity + 1  # off by one\n"
+  - submit: {message: Add handling fee, expect: "REJECTED: tests failed"}
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity + 1  # off by one\n"
+      new: "    gross = unit_price * quantity  # fee is applied at checkout\n"
+  - submit: {message: Move handling fee to checkout, expect: ACCEPTED}
+  - signal: dev-1-accepted

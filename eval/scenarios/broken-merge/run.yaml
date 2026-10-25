@@ -1,0 +1,20 @@
+# Phase 4 done criterion: a broken merge is rejected and the responsible agent gets the failure.
+# $0: scripted agents and a fake upstream; the sample repo's real tests are the gate.
+#
+#   dev-1 breaks calculate_price and calls submit_work -> REJECTED with the failing tests.
+#   dev-1 fixes it and submits again -> ACCEPTED, main is fast-forwarded.
+#   dev-2, which has calculate_price in context, then gets a *confirmed* notice.
+#
+# Usage: gitforge init --repo ../shop && gitforge run eval/scenarios/broken-merge/run.yaml
+repo: ../../../../shop
+target_branch: main
+proxy:
+  port: 8787
+  upstream: fake
+merge:
+  verify: [python, -m, pytest, -q]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+  - id: dev-2
+    script: dev-2.yaml

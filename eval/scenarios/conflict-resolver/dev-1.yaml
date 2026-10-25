@@ -1,0 +1,7 @@
+steps:
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity  # validated\n"
+  - submit: {message: Validate quantities, expect: ACCEPTED}
+  - signal: dev-1-accepted

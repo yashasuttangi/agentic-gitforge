@@ -1,0 +1,7 @@
+steps:
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = quantity * unit_price  # reordered\n"
+  - wait: dev-1-accepted
+  - submit: {message: Reorder price formula, expect: ACCEPTED}

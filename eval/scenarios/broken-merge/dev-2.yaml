@@ -1,0 +1,6 @@
+steps:
+  - prompt: Review the pricing module.
+    files: [shop/pricing.py]
+  - wait: dev-1-accepted
+  - sleep: 0.5
+  - prompt: Continue the review.        # carries a confirmed notice for calculate_price

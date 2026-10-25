@@ -94,3 +94,49 @@ def test_predicted_claim_scenario(git_repo: Path, tmp_path: Path) -> None:
     assert "has been claimed by agent dev-2" in (calls[1].injected or "")
     assert "is being changed by agent dev-2" in (calls[2].injected or "")
     assert forge.claims.active_claims() == {}
+
+
+def test_broken_merge_scenario(git_repo: Path, tmp_path: Path) -> None:
+    """Phase 4 done criterion: a broken merge is rejected and the responsible agent receives
+    the failure; the fixed resubmission lands and other agents are notified."""
+    from gitforge.events.models import MergeRejected
+
+    run_file = prepare_scenario("broken-merge", git_repo, tmp_path)
+    forge = Forge(load_run_config(run_file), run_id="e2e")
+    summary = forge.run()
+    logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2")}
+    assert summary.agent_returncodes == {"dev-1": 0, "dev-2": 0}, logs
+    assert (summary.merges_rejected, summary.merges_accepted, summary.errors) == (1, 1, 0)
+
+    # dev-1 received the failing test output in its submit_work result.
+    assert "REJECTED: tests failed" in logs["dev-1"]
+    assert "test_calculate_price_with_discount" in logs["dev-1"]
+    [rejection] = forge.collector.of(MergeRejected)
+    assert rejection.agent_id == "dev-1" and rejection.reason == "tests failed"
+
+    # Only the fix landed, and the user's checkout of main moved with it.
+    pricing = (git_repo / "shop/pricing.py").read_text()
+    assert "# fee is applied at checkout" in pricing and "off by one" not in pricing
+
+    # dev-2 had calculate_price in context and learned it changed on main.
+    calls = list(read_calls(run_log_path(git_repo, "e2e", "dev-2")))
+    assert "`shop/pricing.py::calculate_price` was changed on the target branch" in (
+        calls[1].injected or ""
+    )
+
+
+def test_conflict_resolver_scenario(git_repo: Path, tmp_path: Path) -> None:
+    from gitforge.events.models import MergeConflictDetected, ResolverFinished
+
+    run_file = prepare_scenario("conflict-resolver", git_repo, tmp_path)
+    forge = Forge(load_run_config(run_file), run_id="e2e")
+    summary = forge.run()
+    logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2")}
+    assert summary.agent_returncodes == {"dev-1": 0, "dev-2": 0}, logs
+    assert (summary.merges_accepted, summary.merges_rejected, summary.errors) == (2, 0, 0)
+
+    [conflict] = forge.collector.of(MergeConflictDetected)
+    assert (conflict.agent_id, conflict.entities) == ("dev-2", ["shop/pricing.py::calculate_price"])
+    assert [e.resolved for e in forge.collector.of(ResolverFinished)] == [True]
+    assert "reordered (dev-2)" in (git_repo / "shop/pricing.py").read_text()
+    assert (forge.run_dir / "resolver.log").exists()
