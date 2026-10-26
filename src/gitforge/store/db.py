@@ -19,12 +19,20 @@ def default_db_path(repo: Path) -> Path:
 class Database:
     """A thread-safe SQLite connection with schema migrations applied on open."""
 
-    def __init__(self, path: Path | str) -> None:
-        if isinstance(path, Path):
-            path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+    def __init__(self, path: Path | str, readonly: bool = False) -> None:
+        """Open (and migrate) the database; ``readonly`` opens an existing file for readers
+        such as the dashboard, without migrating or writing."""
+        if readonly:
+            uri = f"file:{Path(path).resolve()}?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        else:
+            if isinstance(path, Path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        if readonly:
+            return
         self.execute("PRAGMA foreign_keys = ON")
         if path != ":memory:":
             self.execute("PRAGMA journal_mode = WAL")

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from gitforge.events.bus import EventBus
 from gitforge.events.models import (
     AgentStarted,
@@ -131,3 +133,23 @@ def test_pending_row_settled_when_delivered_as_confirmed() -> None:
     assert tuple(db.query("SELECT kind, notified, notified_call_id FROM staleness_events")[0]) == (
         "pending", 1, "c9",
     )  # fmt: skip
+
+
+def test_event_log_and_readers(tmp_path: Path) -> None:
+    from gitforge.events.models import ClaimAcquired
+    from gitforge.store.recorder import events_after, runs
+
+    path = tmp_path / "gitforge.db"
+    db = Database(path)
+    bus = EventBus()
+    Recorder(db, "r1").attach(bus)
+    bus.publish(RunStarted(run_id="r1", repo="/repo", target_branch="main", base_commit="c0"))
+    bus.publish(ClaimAcquired(agent_id="A", entity_id="e"))
+
+    reader = Database(path, readonly=True)
+    assert [r["id"] for r in runs(reader)] == ["r1"]
+    first, second = events_after(reader, "r1", 0)
+    assert (first["type"], second["type"]) == ("RunStarted", "ClaimAcquired")
+    assert second["payload"] == {"agent_id": "A", "entity_id": "e"}
+    assert events_after(reader, "r1", second["id"]) == []
+    assert events_after(reader, "other", 0) == []

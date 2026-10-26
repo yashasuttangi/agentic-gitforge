@@ -108,4 +108,15 @@ MIGRATIONS: list[str] = [
         finished_ts TEXT
     );
     """,
+    # 4: phase 5, full event log (the dashboard replays and follows runs from it)
+    """
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        payload TEXT NOT NULL
+    );
+    CREATE INDEX idx_events_run ON events (run_id, id);
+    """,
 ]

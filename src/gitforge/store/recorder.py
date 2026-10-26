@@ -1,5 +1,8 @@
 """Persists engine events from the bus into SQLite (the dashboard and eval read from here)."""
 
+import json
+from typing import Any
+
 from gitforge.events.bus import EventBus
 from gitforge.events.models import (
     AgentExited,
@@ -23,6 +26,7 @@ from gitforge.events.models import (
     VerificationFinished,
     WorkSubmitted,
 )
+from gitforge.events.serialize import event_payload, event_type
 from gitforge.store.db import Database
 
 
@@ -30,6 +34,24 @@ def _is_predicted(kind: StalenessKind) -> int:
     """Rows match a delivered notice by its dedup key: a pending change that landed before
     delivery is delivered as confirmed but still settles the pending row."""
     return int(kind is StalenessKind.PREDICTED)
+
+
+def runs(db: Database) -> list[dict[str, str]]:
+    """Recorded runs, newest first."""
+    rows = db.query("SELECT id, repo, target_branch, base_commit, ts FROM runs ORDER BY id DESC")
+    keys = ("id", "repo", "target_branch", "base_commit", "ts")
+    return [dict(zip(keys, row, strict=True)) for row in rows]
+
+
+def events_after(
+    db: Database, run_id: str, after_id: int, limit: int = 500
+) -> list[dict[str, Any]]:
+    """Logged events of ``run_id`` with id > ``after_id``, oldest first."""
+    rows = db.query(
+        "SELECT id, type, ts, payload FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?",
+        (run_id, after_id, limit),
+    )
+    return [{"id": r[0], "type": r[1], "ts": r[2], "payload": json.loads(r[3])} for r in rows]
 
 
 def active_claims(db: Database, run_id: str | None = None) -> list[tuple[str, str, str, str]]:
@@ -53,6 +75,10 @@ class Recorder:
 
     def record(self, event: Event) -> None:
         db, run = self.db, self.run_id
+        db.execute(
+            "INSERT INTO events (run_id, type, ts, payload) VALUES (?, ?, ?, ?)",
+            (run, event_type(event), event.ts, json.dumps(event_payload(event))),
+        )
         match event:
             case RunStarted():
                 db.execute(
