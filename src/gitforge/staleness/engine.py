@@ -5,6 +5,7 @@ Rules (DEVELOPMENT.md §6), for agent A with entity e in its latest context at v
     predicted  another agent B holds a claim on e
     pending    another agent B's worktree has e at a version != v
     confirmed  e changed on the target branch since A's base, to a version != v
+               (and not to A's own worktree version: A's own landed change is not news to A)
 
 Each (agent, entity, new version) is notified at most once; predicted notices once per
 (agent, entity, claiming agent). A queued notice is re-checked right before delivery and
@@ -175,9 +176,11 @@ class StalenessEngine:
             for holder in sorted(self._claims.get(entity_id, ()))
             if holder != agent_id
         ]
-        if entity_id in agent.main and agent.main[entity_id][1] != seen:
+        if entity_id in agent.main:
             new = agent.main[entity_id][1]
-            causes.append(Notice(StalenessKind.CONFIRMED, agent_id, entity_id, seen, new, None))
+            own_change_landed = entity_id in agent.changes and agent.changes[entity_id] == new
+            if new != seen and not own_change_landed:
+                causes.append(Notice(StalenessKind.CONFIRMED, agent_id, entity_id, seen, new, None))
         for other_id, other in self._agents.items():
             if other_id != agent_id and entity_id in other.changes:
                 new = other.changes[entity_id]

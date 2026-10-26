@@ -258,3 +258,22 @@ def test_pending_that_lands_before_delivery_is_reported_as_confirmed() -> None:
     engine.record_main_change(E, "v1", "v2")  # B's change merged before A's next call
     [notice] = engine.take_notices("A")
     assert (notice.kind, notice.cause_agent_id) == (StalenessKind.CONFIRMED, None)
+
+
+def test_own_landed_change_is_not_confirmed_staleness() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})  # A read e, then edited it
+    engine.update_context("B", {E: "v1"})
+    engine.record_change("A", E, "v1", "v2")
+    engine.record_main_change(E, "v1", "v2")  # A's change landed
+    assert engine.take_notices("A") == []
+    assert [n.kind for n in engine.take_notices("B")] == [StalenessKind.CONFIRMED]
+
+
+def test_deletion_on_main_is_confirmed_for_untouched_entity() -> None:
+    engine, _ = make_engine("A")
+    engine.update_context("A", {E: "v1"})
+    engine.record_main_change(E, "v1", None)
+    assert [(n.kind, n.new_version) for n in engine.take_notices("A")] == [
+        (StalenessKind.CONFIRMED, None)
+    ]
