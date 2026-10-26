@@ -14,6 +14,7 @@ dependencies = [
     "tree-sitter-python>=0.23",
     "watchdog>=4",
     "pyyaml>=6",
+    "websockets>=13",
 ]
 
 [project.scripts]
@@ -27,6 +28,8 @@ dev = [
     "mypy>=1.11",
     "pre-commit>=3.8",
     "types-pyyaml>=6.0",
+    "playwright>=1.45",
+    "pillow>=10",
 ]
 
 [build-system]
