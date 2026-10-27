@@ -60,6 +60,7 @@ from gitforge.proxy.calllog import CallLogWriter
 from gitforge.proxy.fake_upstream import FAKE_UPSTREAM_URL, fake_upstream_transport
 from gitforge.proxy.inject import StalenessHook
 from gitforge.proxy.providers import get_adapter
+from gitforge.serving import EmbeddedServer, embedded_config, start, stop
 from gitforge.staleness.engine import StalenessEngine
 from gitforge.store.db import Database, default_db_path
 from gitforge.store.recorder import Recorder
@@ -211,8 +212,7 @@ class Forge:
     def build_proxy(self, transport: httpx.AsyncBaseTransport | None = None) -> uvicorn.Server:
         proxy = self.config.proxy
         app = self.build_app(transport)
-        config = uvicorn.Config(app, host=proxy.host, port=proxy.port, log_level="warning")
-        return uvicorn.Server(config)
+        return EmbeddedServer(embedded_config(app, proxy.host, proxy.port))
 
     def build_app(self, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         """The proxy app with the staleness hook attached (call after :meth:`prepare`)."""
@@ -287,13 +287,9 @@ class Forge:
     async def run_async(self, transport: httpx.AsyncBaseTransport | None = None) -> RunSummary:
         self.prepare()
         server = self.build_proxy(transport)
-        serve = asyncio.create_task(server.serve())
+        serving: asyncio.Task[None] | None = None
         try:
-            while not server.started:
-                if serve.done():
-                    serve.result()  # re-raise startup errors (e.g. port in use)
-                    raise RuntimeError("proxy exited during startup")
-                await asyncio.sleep(0.05)
+            serving = await start(server)
             for agent in self.config.agents:
                 worktree = self.agent_worktrees[agent.id]
                 self.processes[agent.id] = self.runner.start(agent, worktree.path)
@@ -310,11 +306,11 @@ class Forge:
             await self._wait_for_agents()
             if self.merge_queue is not None:
                 await asyncio.to_thread(self.merge_queue.drain)  # proxy stays up for the resolver
-        finally:
+        finally:  # also on Ctrl+C, which cancels this coroutine
             for process in self.processes.values():
                 process.terminate()
-            server.should_exit = True
-            await serve
+            if serving is not None:
+                await stop(server, serving)
             self.shutdown()
         return self.summary()
 
