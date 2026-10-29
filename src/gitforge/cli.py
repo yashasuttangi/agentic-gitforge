@@ -5,20 +5,28 @@ model proxy), ``inspect`` (entities seen per call), ``claims`` (active claims),
 ``clean`` (remove GitForge worktrees).
 """
 
+import asyncio
 import json
 import logging
+import webbrowser
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from gitforge.config import ConfigError, PerceptionSettings, ProxySettings, load_run_config
+from gitforge.dashboard.server import DEFAULT_DASHBOARD_PORT, serve_alongside
 from gitforge.perception.index import FingerprintIndex
 from gitforge.perception.matcher import LineMatcher
 from gitforge.perception.replay import CallContext, context_sets
 from gitforge.proxy.calllog import read_calls
+from gitforge.serving import GRACEFUL_SHUTDOWN_S, cancel_on_sigterm
+from gitforge.store.db import default_db_path
+
+if TYPE_CHECKING:
+    from gitforge.forge import Forge, RunSummary
 
 app = typer.Typer(help="GitForge: track what each AI agent sees and changes.", no_args_is_help=True)
 console = Console()
@@ -118,8 +126,11 @@ def _print_context(number: int, result: CallContext) -> None:
 @app.command()
 def run(
     run_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="YAML run file.")],
+    dashboard: Annotated[bool, typer.Option(help="Serve the live dashboard.")] = True,
+    dashboard_port: Annotated[int, typer.Option()] = DEFAULT_DASHBOARD_PORT,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open it.")] = False,
 ) -> None:
-    """Run agents in parallel worktrees with perception and staleness notices."""
+    """Run agents in parallel worktrees with perception, claims, notices and a merge queue."""
     from gitforge.forge import Forge
     from gitforge.merge.engine import MergeSetupError
 
@@ -132,11 +143,37 @@ def run(
     proxy = config.proxy
     console.print(f"Proxy: http://{proxy.host}:{proxy.port} -> {proxy.upstream_url}")
     try:
-        summary = forge.run()
+        summary = execute(forge, dashboard, dashboard_port, open_browser, keep_open=False)
     except MergeSetupError as exc:
         console.print(f"[red]cannot start:[/] {exc}")
         raise typer.Exit(1) from exc
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        console.print("\nInterrupted: agents stopped, worktrees and branches kept.")
+        raise typer.Exit(130) from None
+    print_summary(forge, summary)
 
+
+def execute(
+    forge: "Forge", dashboard: bool, port: int, open_browser: bool, keep_open: bool
+) -> "RunSummary":
+    """Run ``forge``, optionally with the dashboard alongside it. Ctrl+C or SIGTERM stop the
+    run cleanly (agents terminated, servers stopped)."""
+    if not dashboard:
+        return asyncio.run(cancel_on_sigterm(forge.run_async()))
+
+    def ready(url: str) -> None:
+        console.print(f"Dashboard: [bold]{url}[/]")
+        if open_browser:
+            webbrowser.open(url)
+
+    db_path = default_db_path(forge.repo)
+    work = serve_alongside(
+        forge.run_async(), db_path, port=port, on_ready=ready, keep_open=keep_open
+    )
+    return asyncio.run(cancel_on_sigterm(work))
+
+
+def print_summary(forge: "Forge", summary: "RunSummary") -> None:
     table = Table(title=f"Run {summary.run_id}", title_justify="left")
     table.add_column("Metric")
     table.add_column("Value", justify="right")
@@ -188,7 +225,7 @@ def claims(
     run_id: Annotated[str | None, typer.Option("--run", help="Only this run.")] = None,
 ) -> None:
     """Show active (unreleased) claims recorded for a repo."""
-    from gitforge.store.db import Database, default_db_path
+    from gitforge.store.db import Database
     from gitforge.store.recorder import active_claims
 
     db_path = default_db_path(repo)
@@ -205,6 +242,25 @@ def claims(
     for row in rows:
         table.add_row(*row)
     console.print(table)
+
+
+@app.command(name="dashboard")
+def dashboard_command(
+    repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),
+    port: Annotated[int, typer.Option()] = DEFAULT_DASHBOARD_PORT,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open")] = True,
+) -> None:
+    """Follow the latest run of a repo live, or replay any past run."""
+    import uvicorn
+
+    from gitforge.dashboard.server import create_dashboard_app
+
+    url = f"http://127.0.0.1:{port}"
+    console.print(f"Dashboard for {repo.resolve()}: [bold]{url}[/] (Ctrl+C to stop)")
+    if open_browser:
+        webbrowser.open(url)
+    app_ = create_dashboard_app(default_db_path(repo))
+    uvicorn.run(app_, port=port, log_level="warning", timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
 
 
 @app.command()
