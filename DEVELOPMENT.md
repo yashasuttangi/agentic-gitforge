@@ -82,8 +82,8 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | Merge + claims | Weave CLI 0.7.1 (Homebrew; MIT OR Apache-2.0) | Pinned; wrapped behind `Coordinator` / `MergeEngine`. Agents claim through GitForge's MCP endpoint, not `weave-mcp` directly |
 | Store | SQLite (`sqlite3`) | One file per project, append-only migrations |
 | Agents | Claude Code first (`claude -p`), any CLI via a command template | Must support a custom API base URL (`ANTHROPIC_BASE_URL`) and MCP |
-| UI verification | Playwright (Python), scikit-image | Phase 8 |
-| Dashboard | FastAPI WebSocket + HTML/TS, Cytoscape.js or D3 | Graph of agents ↔ entities |
+| UI verification | Playwright (Python), scikit-image | Phase 8 (Playwright already records the README GIF) |
+| Dashboard | FastAPI WebSocket (`websockets`) + TypeScript, Cytoscape.js, esbuild | Graph of agents ↔ entities; built bundle committed ([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)) |
 | Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
 | Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | Run files are YAML (`PyYAML`) |
 
@@ -99,9 +99,10 @@ gitforge/
 ├── README.md                   # user-facing quick start
 ├── pyproject.toml
 ├── src/gitforge/
-│   ├── cli.py                  # typer entry point: init / run / proxy / inspect / claims / clean
+│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean
 │   ├── config.py               # settings + YAML run file (agents, proxy, perception)
 │   ├── forge.py                # wires all layers together for one `gitforge run`
+│   ├── serving.py              # embedded uvicorn servers; Ctrl+C / SIGTERM stop runs cleanly
 │   ├── store/
 │   │   ├── db.py               # connection, migrations
 │   │   ├── models.py           # table definitions (ordered migrations)
@@ -157,16 +158,24 @@ gitforge/
 │   │   ├── presets.py          # built-in launchers (Claude Code)
 │   │   ├── scripted.py         # scripted fake agent for tests and demos
 │   │   └── roles/              # (later) built-in role configs (YAML)
-│   └── dashboard/              # (later) server.py, static/
+│   ├── dashboard/
+│   │   ├── server.py           # runs API + WebSocket stream of the event log
+│   │   └── static/             # index.html, style.css, app.js (built from ui/dashboard)
+│   └── demo/
+│       ├── setup.py            # `gitforge demo` workspace: git repo + filled-in run file
+│       ├── scenario/           # paced three-agent showcase (run file + agent scripts)
+│       └── sample_repo/        # small Python shop used by the demo and the tests
+├── ui/dashboard/               # dashboard UI sources (TypeScript), tests, esbuild config
+├── scripts/record_demo.py      # records docs/assets/demo.gif with Playwright
 ├── eval/
 │   ├── scenarios/              # scripted collision scenarios (run files + agent scripts)
 │   ├── run.py                  # (later)
 │   └── analyze.py              # (later)
 ├── tests/
 │   ├── unit/ integration/ replay/ e2e/
-│   ├── fixtures/sample_repo/   # small Python repo used throughout development
 │   └── fixtures/sessions/      # recorded sessions + hand-checked context sets
 └── docs/
+    ├── assets/                 # README GIF and screenshot
     ├── decisions/              # short architecture decision records
     └── blog/                   # drafts for each checkpoint post
 ```
@@ -221,6 +230,7 @@ claims(id, run_id, agent_id, entity_id, ts, released_ts)
 merges(id, run_id, agent_id, branch, head_commit, message, status, reason, merged_commit,
        conflict_entities, resolved_by_resolver, test_passed, details, ts, finished_ts)
 engine_errors(id, run_id, source, message, ts)
+events(id, run_id, type, ts, payload)          -- every event as JSON; the dashboard streams it
 ```
 
 Planned:
@@ -328,11 +338,14 @@ The MCP endpoint passes the official MCP SDK client; a real Claude Code run is s
 **Checkpoint:** end-to-end pipeline demo.
 
 ### Phase 5 — Dashboard and v1.0 (week 10)
-- [ ] Live graph: agents, entities, claim edges (solid), context edges (dashed), amber/red states
-- [ ] Merge queue panel
-- [ ] README with GIF and three-command quick start
+- [x] Live graph: agents, entities, claim edges (solid), context edges (dashed), amber/red states
+- [x] Merge queue panel
+- [x] README with GIF and three-command quick start
 
 **Done when:** a new user can run the demo scenario from the README alone.
+**Status:** met: the README's three commands (`git clone`, `uv sync`, `uv run gitforge demo`) run the
+showcase from a fresh copy of the repository; `gitforge dashboard` replays any run
+([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)). Version bump and v1.0 tag still to do.
 **Checkpoint:** launch post with the demo video.
 
 ### Phase 6 — Evaluation (weeks 11–12)
@@ -372,7 +385,7 @@ Do these before writing much code. Each one can change the design.
 - [x] Install Weave; check which claim tools `weave-mcp` exposes and how `weave setup` configures a repo (findings: [ADR 0008](docs/decisions/0008-claims-via-gitforge-mcp.md))
 - [x] Check Weave's license file in the repo and pin a version: MIT OR Apache-2.0, pinned to 0.7.1
 - [ ] Create the API account, **set a hard monthly spending cap**, choose a cheap fast model for development
-- [x] Create `tests/fixtures/sample_repo/`: a small Python project with ~10–20 functions and real tests
+- [x] Create `tests/fixtures/sample_repo/`: a small Python project with ~10–20 functions and real tests (now `src/gitforge/demo/sample_repo/`)
 - [x] Set up `uv`, `ruff`, `mypy`, `pytest`, pre-commit, CI on GitHub Actions (workflow written; not pushed yet)
 
 ---
@@ -383,6 +396,8 @@ Do these before writing much code. Each one can change the design.
 - **Property-based tests (Hypothesis)** for the staleness engine: generate random interleavings of reads, claims, and writes across agents; assert no stale dependency is ever missed and no notice is duplicated.
 - **Scripted fake agents**: small Python scripts that send canned prompts through the proxy and edit files in known ways. Most integration tests use these, so they cost $0 and are deterministic.
 - **Replay tests**: run perception over recorded real logs and compare against stored expected context sets.
+- **Dashboard UI tests**: the event-folding state is unit-tested with `node --test` (`ui/dashboard/test/`); the server's WebSocket stream is tested from Python; CI checks the committed bundle matches the sources.
+- **Signal tests**: Ctrl+C and SIGTERM during a run must stop every agent and exit promptly.
 - **Real-agent smoke tests**: a small number, run manually or nightly, under the spending cap.
 
 ---
