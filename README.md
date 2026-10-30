@@ -6,78 +6,57 @@ An agentic git forge for your desktop: a team of AI agents builds on your repo c
 GitForge tracks what each agent **sees** and **changes**, catches conflicts before and after they
 happen, and proves every change works before it reaches you.
 
-**Status:** Phases 1–4 (perception, staleness, intent, merge and verify) are built. See [DEVELOPMENT.md](DEVELOPMENT.md) for the full plan.
-
-## What works today
-
-- **Model proxy.** It forwards Anthropic Messages API calls (streaming included) and logs every
-  model call to JSONL with token counts.
-- **Perception.** It parses Python code into entities (functions, methods, classes) with
-  tree-sitter, then reports which entities appeared in each model call.
-- **Parallel agents.** `gitforge run` starts each agent in its own git worktree and points it
-  at the proxy.
-- **Staleness notices.** When another agent changes code an agent has seen, or that code
-  changes on the target branch, the agent's next model call carries a notice with an
-  entity-level diff.
-- **Claims and early warnings.** Agents claim entities through GitForge's MCP endpoint, with
-  claims stored by [Weave](https://github.com/Ataraxy-Labs/weave). Agents that have the claimed
-  code in context are warned *before* it is changed.
-- **Merge queue.** Agents call `submit_work`. GitForge merges one branch at a time with Weave,
-  runs your tests, and lands only verified merges. Failures go back to the agent, which fixes
-  them and resubmits. Same-entity conflicts can go to a resolver agent.
+![GitForge dashboard: three agents, claims, staleness warnings and the merge queue](docs/assets/demo.gif)
 
 ## Quick start
 
-Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and Weave 0.7.1 for claims
-(`brew install weave`).
+Needs Python 3.12+, [uv](https://docs.astral.sh/uv/) and git. No API key is needed, and the
+demo costs $0.
 
 ```bash
+git clone <repository-url> gitforge && cd gitforge
 uv sync
+uv run gitforge demo
 ```
 
-### See a collision at $0
+`gitforge demo` creates a throwaway repo in `./gitforge-demo` and runs three scripted agents
+against a fake model, with the dashboard open in your browser:
 
-Two scripted agents and a fake model upstream, so no API key is needed:
+1. dev-1 reads the pricing code. dev-2 **claims** `calculate_price`, and dev-1 is warned
+   *before* anything changes (amber).
+2. dev-2 changes it. Every agent that has that code in context is notified with a diff (red).
+3. dev-2 submits a change that breaks the tests. The merge queue **rejects** it and sends the
+   failing test output back. dev-2 fixes it and resubmits, and the merge lands on `main`.
+4. dev-3 changed another function in the same file. Weave merges the two cleanly.
 
-```bash
-# A git copy of the sample repo, next to this project
-cp -r tests/fixtures/sample_repo ../shop
-(cd ../shop && git init -b main && git add . && git commit -m "initial")
+Press Ctrl+C to close the dashboard. Replay the run later with
+`uv run gitforge dashboard --repo gitforge-demo/shop`.
 
-uv run gitforge run eval/scenarios/two-agent-collision/run.yaml
-```
+For entity-level merges and shared claims, install [Weave](https://github.com/Ataraxy-Labs/weave)
+0.7.1 (`brew install weave`). Without it, the demo falls back to plain git merges and in-memory
+claims.
 
-dev-1 reads `shop/pricing.py`, then dev-2 edits `calculate_price` in its own worktree.
-dev-1's next model call contains the notice. It is logged under `injected` in
-`../shop/.gitforge/logs/dev-1/<run>.jsonl`, and the database is `../shop/.gitforge/gitforge.db`.
+## What it does
 
-### See a conflict predicted before it happens
+- **Perception.** A local model proxy logs every call and reports which functions, methods and
+  classes each model actually saw, using tree-sitter entities and line fingerprints.
+- **Staleness notices.** When code an agent has seen changes in another agent's worktree or
+  on the target branch, the agent's next model call carries a notice with an entity-level diff.
+- **Claims and early warnings.** Agents claim entities through GitForge's MCP endpoint, with
+  claims stored by Weave. Agents with that code in context are warned before it changes.
+- **Merge queue.** Agents call `submit_work`. GitForge merges one branch at a time with Weave,
+  runs your tests, and lands only verified merges. Failures go back to the agent.
+  Same-entity conflicts can go to a resolver agent.
+- **Dashboard.** A live graph shows agents and entities: dashed edges for code in context,
+  solid edges for claims, amber and red for warnings and changes. Next to it are the merge
+  queue and an activity feed. It replays any past run.
 
-```bash
-uv run gitforge init --repo ../shop       # Weave merge driver via .git/info/attributes
-uv run gitforge run eval/scenarios/predicted-claim/run.yaml
-```
-
-dev-2 claims `calculate_price` first. dev-1, which has that code in context, is warned on
-its next call. Only then does dev-2 edit it, and dev-1 then gets the diff.
-
-### See a broken merge rejected, and a conflict resolved
-
-```bash
-uv run gitforge run eval/scenarios/broken-merge/run.yaml
-uv run gitforge run eval/scenarios/conflict-resolver/run.yaml
-```
-
-In the first, dev-1's submission breaks the tests, so it is rejected with the test output.
-dev-1 fixes it, resubmits, and main is fast-forwarded. In the second, two agents change the
-same line of `calculate_price`, and a resolver agent combines them before the tests run.
-
-### Run real agents
+## Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
 
 ```yaml
-repo: ../shop
+repo: ../shop                     # any git repo with Python code
 coordinator: weave                # claim store (or "memory")
 proxy: {upstream: https://api.anthropic.com}
 merge:
@@ -95,21 +74,25 @@ agents:
 ```
 
 ```bash
-uv run gitforge init --repo ../shop
-uv run gitforge run my-run.yaml
-uv run gitforge inspect ../shop/.gitforge/logs/dev-1/<run>.jsonl --repo ../shop
+uv run gitforge init --repo ../shop      # Weave merge driver (tracked files untouched)
+uv run gitforge run my-run.yaml --open   # agents + live dashboard
 uv run gitforge claims --repo ../shop    # active claims
+uv run gitforge inspect ../shop/.gitforge/logs/dev-1/<run>.jsonl --repo ../shop
 uv run gitforge clean --repo ../shop     # remove worktrees (agent branches are kept)
 ```
 
 The Claude Code preset connects each agent to GitForge's MCP endpoint
-(`http://127.0.0.1:8787/agents/<id>/mcp`, tools `claim_entity`, `release_entity`,
-`list_claims`, `submit_work`). It loads only that MCP server, and tells the agent to claim
+(`http://127.0.0.1:8787/agents/<id>/mcp`, with tools `claim_entity`, `release_entity`,
+`list_claims` and `submit_work`). It loads only that MCP server, and tells the agent to claim
 before editing and to submit when done. Verified merges fast-forward the target branch,
-including your checkout if it is on that branch and clean.
+including your checkout if it is on that branch and clean. Ctrl+C stops a run cleanly.
 
 The proxy can also run on its own: `uv run gitforge proxy`, then point an agent at
 `ANTHROPIC_BASE_URL=http://127.0.0.1:8787/agents/<id>`.
+
+More scripted scenarios are in [eval/scenarios/](eval/scenarios/). Each runs against a git copy
+of the sample shop: `two-agent-collision`, `predicted-claim`, `broken-merge` and
+`conflict-resolver`.
 
 ## Development
 
@@ -119,13 +102,19 @@ uv run ruff check .      # lint
 uv run ruff format .     # format
 uv run mypy              # type check (strict)
 uv run pre-commit install
+
+cd ui/dashboard && npm ci  # dashboard UI (TypeScript); only needed to change the UI
+npm run check && npm test && npm run build   # build output is committed
+
+uv run playwright install chromium && uv run python scripts/record_demo.py  # re-record the GIF
 ```
 
 | Path | Contents |
 | --- | --- |
-| `src/gitforge/` | Engine, one package per layer (`perception`, `proxy`, `workspace`, `staleness`, …). `forge.py` wires a run together. |
-| `tests/unit`, `tests/integration`, `tests/replay`, `tests/e2e` | Unit tests, real-git integration tests, perception replay, and full scripted runs. |
-| `tests/fixtures/sample_repo/` | Small Python shop used as the target repo during development. |
-| `tests/fixtures/sessions/` | Recorded sessions and expected context sets. |
-| `eval/scenarios/` | Scripted collision scenarios (run with `gitforge run`). |
+| `src/gitforge/` | Engine, one package per layer (`perception`, `proxy`, `workspace`, `intent`, `staleness`, `merge`, …). `forge.py` wires a run together. |
+| `src/gitforge/dashboard/` | Dashboard server and the built UI (`static/`). |
+| `src/gitforge/demo/` | `gitforge demo`: the sample shop repo and the showcase scenario. |
+| `ui/dashboard/` | Dashboard UI sources (TypeScript, Cytoscape.js), built with esbuild. |
+| `tests/` | Unit, real-git integration, replay and end-to-end tests. |
+| `eval/scenarios/` | Scripted collision scenarios. |
 | `docs/decisions/` | Architecture decision records. |
