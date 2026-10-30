@@ -1,0 +1,18 @@
+# Works on calculate_tax in the same file as dev-2; Weave merges the two cleanly.
+steps:
+  - prompt: Review how taxes are computed.
+    files: [shop/pricing.py]
+  - wait: dev-2-claimed
+  - sleep: 3.0
+  - claim: {file: shop/pricing.py, entity: calculate_tax}
+  - sleep: 1.5
+  - edit:
+      file: shop/pricing.py
+      old: '    """Sales tax owed on `amount` in `region`."""'
+      new: '    """Sales tax owed on `amount` in `region`, rounded to whole cents."""'
+  - sleep: 1.0
+  - submit: {message: Document tax rounding, expect: ACCEPTED}
+  - release: {file: shop/pricing.py, entity: calculate_tax}
+  - wait: dev-2-landed
+  - sleep: 1.0
+  - prompt: Wrap up the review.               # confirmed: calculate_price changed on main

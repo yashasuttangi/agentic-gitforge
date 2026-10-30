@@ -44,7 +44,7 @@ packages = ["src/gitforge"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["tests/fixtures", "*.md"]
+extend-exclude = ["tests/fixtures", "src/gitforge/demo/sample_repo", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
@@ -53,7 +53,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
-exclude = ["tests/fixtures/"]
+exclude = ["tests/fixtures/", "src/gitforge/demo/sample_repo/"]
 
 [[tool.mypy.overrides]]
 module = ["tree_sitter_python"]

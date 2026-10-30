@@ -244,6 +244,59 @@ def claims(
     console.print(table)
 
 
+@app.command()
+def demo(
+    directory: Annotated[Path, typer.Option("--dir", help="Where to create the demo.")] = Path(
+        "gitforge-demo"
+    ),
+    force: Annotated[bool, typer.Option(help="Recreate an existing demo directory.")] = False,
+    port: Annotated[int, typer.Option(help="Model proxy port.")] = ProxySettings().port,
+    dashboard_port: Annotated[int, typer.Option()] = DEFAULT_DASHBOARD_PORT,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open")] = True,
+    keep_open: Annotated[
+        bool, typer.Option(help="Keep the dashboard up after the run, until Ctrl+C.")
+    ] = True,
+) -> None:
+    """Run a $0 showcase: three scripted agents on a throwaway shop repo, with the dashboard."""
+    from gitforge.demo.setup import DemoError, create_demo
+    from gitforge.forge import Forge
+
+    try:
+        workspace = create_demo(directory, port, force=force)
+    except DemoError as exc:
+        console.print(f"[red]demo failed:[/] {exc}")
+        raise typer.Exit(1) from exc
+    console.print(f"Demo repo: {workspace.repo}")
+    if workspace.weave:
+        console.print(f"Weave {workspace.weave}: entity-level merges and shared claims")
+    else:
+        console.print(
+            "[yellow]Weave not found[/]: using plain git merges and in-memory claims "
+            "(brew install weave for entity-level merging)"
+        )
+    console.print("Three scripted agents, fake model upstream: no API key, $0.\n")
+    forge = Forge(load_run_config(workspace.run_file))
+    if keep_open:
+        console.print("When the run ends, the dashboard stays up until you press Ctrl+C.")
+    try:
+        summary = execute(forge, True, dashboard_port, open_browser, keep_open=False)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        console.print("\nInterrupted: agents stopped.")
+        raise typer.Exit(130) from None
+    print_summary(forge, summary)
+    if keep_open:
+        console.print(f"\nReplay any time: gitforge dashboard --repo {workspace.repo}")
+        try:
+            asyncio.run(cancel_on_sigterm(_serve_until_interrupted(forge.repo, dashboard_port)))
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            console.print("\nStopped.")
+
+
+async def _serve_until_interrupted(repo: Path, port: int) -> None:
+    """Serve the dashboard until Ctrl+C."""
+    await serve_alongside(asyncio.sleep(0), default_db_path(repo), port=port, keep_open=True)
+
+
 @app.command(name="dashboard")
 def dashboard_command(
     repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),

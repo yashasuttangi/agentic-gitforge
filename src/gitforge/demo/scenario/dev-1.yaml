@@ -1,0 +1,20 @@
+# Reads pricing and orders, is warned twice about calculate_price, then lands its own change.
+steps:
+  - prompt: Plan a cap on combined discounts. Here are the pricing and order modules.
+    files: [shop/pricing.py, shop/orders.py]
+  - signal: dev-1-read
+  - wait: dev-2-claimed
+  - sleep: 1.5
+  - prompt: Continue planning.                # predicted: dev-2 claimed calculate_price
+  - wait: dev-2-landed
+  - sleep: 1.5
+  - prompt: Re-check the pricing code.        # confirmed: calculate_price changed on main
+  - claim: {file: shop/orders.py, entity: place_order}
+  - sleep: 1.5
+  - edit:
+      file: shop/orders.py
+      old: "    for item in cart.items.values():\n        inventory.reserve(item.sku, item.quantity)\n"
+      new: "    discount_percent = min(discount_percent, 50.0)  # cap combined discounts\n    for item in cart.items.values():\n        inventory.reserve(item.sku, item.quantity)\n"
+  - sleep: 1.0
+  - submit: {message: Cap combined discounts at 50%, expect: ACCEPTED}
+  - release: {file: shop/orders.py, entity: place_order}

@@ -4,7 +4,7 @@
 #   dev-2 edits calculate_price in its own worktree.
 #   dev-1's next model call carries a staleness notice with the entity diff.
 #
-# Usage (from a git copy of tests/fixtures/sample_repo, see README):
+# Usage (from a git copy of src/gitforge/demo/sample_repo, see README):
 #   gitforge run eval/scenarios/two-agent-collision/run.yaml
 repo: ../../../../shop
 target_branch: main

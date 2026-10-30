@@ -1,0 +1,22 @@
+# Claims calculate_price, submits a broken change (rejected by the tests), fixes it, lands it.
+steps:
+  - wait: dev-1-read
+  - sleep: 1.0
+  - claim: {file: shop/pricing.py, entity: calculate_price}
+  - signal: dev-2-claimed
+  - sleep: 2.5
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity + 1  # handling fee\n"
+  - sleep: 1.5
+  - submit: {message: Add a handling fee, expect: "REJECTED: tests failed"}
+  - sleep: 2.0
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity + 1  # handling fee\n"
+      new: "    gross = unit_price * quantity  # handling fee is added at checkout\n"
+  - sleep: 1.0
+  - submit: {message: Apply the handling fee at checkout, expect: ACCEPTED}
+  - signal: dev-2-landed
+  - release: {file: shop/pricing.py, entity: calculate_price}

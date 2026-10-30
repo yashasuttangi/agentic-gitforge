@@ -1,0 +1,21 @@
+# GitForge demo: three scripted agents on the sample shop, at $0 (fake model upstream).
+# Written by `gitforge demo`; placeholders are filled in for this machine.
+repo: '{repo}'
+target_branch: main
+coordinator: {coordinator}
+proxy:
+  port: {proxy_port}
+  upstream: fake
+merge:
+  engine: {engine}
+  verify: ['{python}', -m, pytest, -q]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Cap combined discounts when placing orders.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Add a handling fee to calculate_price.
+  - id: dev-3
+    script: dev-3.yaml
+    task: Document how calculate_tax rounds.

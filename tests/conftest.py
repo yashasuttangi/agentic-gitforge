@@ -11,7 +11,8 @@ from gitforge.perception.index import FingerprintIndex
 from gitforge.perception.matcher import LineMatcher
 
 FIXTURES = Path(__file__).parent / "fixtures"
-SAMPLE_REPO = FIXTURES / "sample_repo"
+SAMPLE_REPO = Path(__file__).parents[1] / "src/gitforge/demo/sample_repo"
+"""The sample repo ships inside the package (used by ``gitforge demo``) and by the tests."""
 
 
 @pytest.fixture(scope="session")

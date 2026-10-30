@@ -19,3 +19,6 @@ build/
 .DS_Store
 .idea/
 .vscode/
+
+# `gitforge demo` workspace (created in the current directory)
+gitforge-demo/
