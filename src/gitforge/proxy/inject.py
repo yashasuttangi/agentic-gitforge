@@ -3,6 +3,9 @@
 Order per call: compute the context set -> update the staleness engine -> take this
 agent's notices -> render them into the outgoing request. So the very call that first
 contains stale code already carries the notice.
+
+With ``inject=False`` (``layers.notices: false``) notices are detected and recorded but never
+delivered, which measures what an agent would have missed.
 """
 
 import logging
@@ -29,6 +32,7 @@ class StalenessHook:
         versions: VersionStore,
         bus: EventBus,
         agent_ids: set[str],
+        inject: bool = True,
     ) -> None:
         self._adapter = adapter
         self._perception = perception
@@ -36,15 +40,19 @@ class StalenessHook:
         self._versions = versions
         self._bus = bus
         self._agent_ids = agent_ids
+        self._inject = inject
 
     def before_forward(self, agent_id: str, call_id: str, request: JSON) -> str | None:
         if agent_id not in self._agent_ids:
             log.warning("model call from unknown agent %r: forwarded without perception", agent_id)
             return None
         context = self._perception.context(agent_id, self._adapter.prompt_text(request))
-        self._bus.publish(ModelCallPerceived(agent_id=agent_id, call_id=call_id, context=context))
         self._engine.update_context(agent_id, context)
-        notices = self._engine.take_notices(agent_id, call_id)
+        notices = self._engine.take_notices(agent_id, call_id) if self._inject else []
+        stale = self._engine.uninformed_stale(agent_id)
+        self._bus.publish(
+            ModelCallPerceived(agent_id=agent_id, call_id=call_id, context=context, stale=stale)
+        )
         return render_notices(notices, self._versions) if notices else None
 
     def after_call(self, record: CallRecord, log_path: Path | None) -> None:

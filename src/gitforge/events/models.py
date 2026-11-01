@@ -49,6 +49,9 @@ class ModelCallPerceived(Event):
     agent_id: str
     call_id: str
     context: dict[str, str]  # entity id -> version seen
+    stale: list[str] = field(default_factory=list)
+    """Entities in this call's context that had changed without the agent being told
+    (after this call's notices, if any). Non-empty means the agent worked from stale code."""
 
 
 @dataclass(frozen=True, kw_only=True)

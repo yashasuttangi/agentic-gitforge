@@ -109,3 +109,19 @@ def test_confirmed_notice_after_target_branch_commit(forge: Forge, git_repo: Pat
     assert "`shop/pricing.py::calculate_tax` was changed on the target branch" in notice
     rows = forge.db.query("SELECT kind, cause_agent_id, notified FROM staleness_events")
     assert [tuple(r) for r in rows] == [(StalenessKind.CONFIRMED.value, None, 1)]
+
+
+def test_delivered_notice_leaves_no_uninformed_staleness(forge: Forge) -> None:
+    from gitforge.events.models import ModelCallPerceived
+
+    dev1_tree = forge.agent_worktrees["dev-1"].path
+    with TestClient(forge.build_app(httpx.MockTransport(RecordingUpstream()))) as client:
+        dev1 = Agent(client, "dev-1", dev1_tree)
+        dev1.call("Read pricing.", files=(PRICING,))
+        dev2_pricing = forge.agent_worktrees["dev-2"].path / PRICING
+        edit_file(
+            dev2_pricing, "gross = unit_price * quantity", "gross = unit_price * quantity * 1.1"
+        )
+        forge.on_file_changed("dev-2", PRICING)
+        dev1.call("Continue.")  # carries the notice, so the agent is informed
+    assert [e.stale for e in forge.collector.of(ModelCallPerceived)] == [[], []]

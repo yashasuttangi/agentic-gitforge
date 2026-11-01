@@ -158,6 +158,20 @@ class StalenessEngine:
         self._publish(events)
         return delivered
 
+    def uninformed_stale(self, agent_id: str) -> list[str]:
+        """Entities in ``agent_id``'s context that changed (pending or confirmed) without the
+        agent having been notified of that change."""
+        with self._lock:
+            agent = self._agents[agent_id]
+            return sorted(
+                {
+                    cause.entity_id
+                    for entity_id in agent.context
+                    for cause in self._stale_causes(agent_id, entity_id)
+                    if cause.kind is not StalenessKind.PREDICTED and cause.key not in self._notified
+                }
+            )
+
     def pending_notices(self, agent_id: str) -> list[Notice]:
         """Queued, not yet delivered notices (read-only view)."""
         with self._lock:

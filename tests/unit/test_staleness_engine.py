@@ -277,3 +277,16 @@ def test_deletion_on_main_is_confirmed_for_untouched_entity() -> None:
     assert [(n.kind, n.new_version) for n in engine.take_notices("A")] == [
         (StalenessKind.CONFIRMED, None)
     ]
+
+
+def test_uninformed_stale_until_the_notice_is_delivered() -> None:
+    engine, _ = make_engine("A", "B")
+    engine.update_context("A", {E: "v1"})
+    engine.record_claim("B", E)
+    assert engine.uninformed_stale("A") == []  # a claim alone is not stale code
+    engine.record_change("B", E, "v1", "v2")
+    assert engine.uninformed_stale("A") == [E]
+    engine.take_notices("A")
+    assert engine.uninformed_stale("A") == []
+    engine.record_change("B", E, "v1", "v3")  # changed again: stale again until told
+    assert engine.uninformed_stale("A") == [E]
