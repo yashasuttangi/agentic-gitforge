@@ -34,3 +34,23 @@ def test_confirmed_deleted_and_unknown_versions() -> None:
     text = render_notices(notices, store)
     assert "1. `m.py::price` was changed on the target branch; it was deleted." in text
     assert "2. `m.py::other` was changed on the target branch. (Diff unavailable.)" in text
+
+
+def test_notice_titles_round_trip() -> None:
+    from gitforge.staleness.notices import notice_titles, parse_notice_titles
+
+    store, old, new = _versions()
+    notices = [
+        Notice(StalenessKind.PREDICTED, "A", "m.py::price", old, None, "B"),
+        Notice(StalenessKind.PENDING, "A", "m.py::price", old, new, "B"),
+        Notice(StalenessKind.CONFIRMED, "A", "m.py::price", old, new, None),
+    ]
+    text = "Please continue.\n\n" + render_notices(notices, store)
+    titles = notice_titles(text)
+    assert [t.split()[0] for t in titles] == ["1.", "2.", "3."]
+    assert parse_notice_titles("\n".join(titles)) == [
+        (StalenessKind.PREDICTED, "m.py::price"),
+        (StalenessKind.PENDING, "m.py::price"),
+        (StalenessKind.CONFIRMED, "m.py::price"),
+    ]
+    assert notice_titles("1. `m.py::price` was changed on the target branch") == []  # no block
