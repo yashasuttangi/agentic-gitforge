@@ -7,6 +7,9 @@ For each submission, in order:
 3. run the target repo's tests on the merge result, rejecting on failure;
 4. land: fast-forward the target branch (retrying from 1 if it moved meanwhile).
 
+With ``gate=False`` (``layers.gate: false``) step 3 only records the test result and the
+merge lands either way, as it would without a merge gate.
+
 Every step publishes events, and the outcome goes back to the submitting agent.
 """
 
@@ -72,13 +75,15 @@ class MergeOutcome:
     commit: str | None = None
     details: str = ""
     conflicts: list[FileConflict] = field(default_factory=list)
+    tests_gated: bool = True  # False: landed without the tests deciding (gate off)
 
     def describe(self, target_branch: str) -> str:
         """What the submitting agent reads."""
         match self.status:
             case OutcomeStatus.ACCEPTED:
                 short = (self.commit or "")[:10]
-                return f"ACCEPTED: merged into {target_branch} as {short}; tests passed."
+                checked = "; tests passed" if self.tests_gated else ""
+                return f"ACCEPTED: merged into {target_branch} as {short}{checked}."
             case OutcomeStatus.NOTHING:
                 return f"Nothing to submit: {self.reason}."
             case OutcomeStatus.BLOCKED:
@@ -103,6 +108,7 @@ class MergeQueue:
         resolver: Resolver | None = None,
         intents: Mapping[str, str] | None = None,
         on_landed: Callable[[], None] | None = None,
+        gate: bool = True,
     ) -> None:
         self.repo = repo
         self.target_branch = target_branch
@@ -112,6 +118,7 @@ class MergeQueue:
         self.resolver = resolver
         self.intents = dict(intents or {})
         self.on_landed = on_landed
+        self.gate = gate
         self.landed_by: dict[str, str] = {}  # entity id -> agent whose merge last changed it
         self._queue: queue.Queue[tuple[Submission, Future[MergeOutcome]] | None] = queue.Queue()
         self._thread = threading.Thread(target=self._work, daemon=True, name="merge-queue")
@@ -188,7 +195,7 @@ class MergeQueue:
                 duration_ms=verification.duration_ms,
             )
         )
-        if not verification.passed:
+        if not verification.passed and self.gate:
             return self._reject(
                 submission, OutcomeStatus.REJECTED, RejectReason.TESTS, verification.output
             )
@@ -207,11 +214,12 @@ class MergeQueue:
                 agent_id=submission.agent_id,
                 commit=merged_commit,
                 target_branch=self.target_branch,
+                tests_passed=verification.passed,
             )
         )
         if self.on_landed is not None:
             self.on_landed()
-        return MergeOutcome(OutcomeStatus.ACCEPTED, "merged", merged_commit)
+        return MergeOutcome(OutcomeStatus.ACCEPTED, "merged", merged_commit, tests_gated=self.gate)
 
     def _resolve(self, submission: Submission, result: MergeResult) -> str | MergeOutcome:
         """Resolve a conflicted merge; return the resolution commit or a rejection."""

@@ -31,10 +31,20 @@ class ClaimResult:
 
 
 class ClaimService:
-    def __init__(self, coordinator: Coordinator, engine: StalenessEngine, bus: EventBus) -> None:
+    """``announce_watchers=False`` keeps claim results from promising warnings that will not
+    be delivered (staleness notices switched off)."""
+
+    def __init__(
+        self,
+        coordinator: Coordinator,
+        engine: StalenessEngine,
+        bus: EventBus,
+        announce_watchers: bool = True,
+    ) -> None:
         self.coordinator = coordinator
         self.engine = engine
         self.bus = bus
+        self.announce_watchers = announce_watchers
         self._active: dict[str, str] = {}  # entity -> holder, for claims made through here
         self._lock = threading.Lock()
 
@@ -46,6 +56,8 @@ class ClaimService:
                 self._active[entity_id] = agent_id
             holders = [] if acquired else sorted(self.coordinator.holders(entity_id))
         watchers = [a for a in self.engine.agents_seeing(entity_id) if a != agent_id]
+        if not self.announce_watchers:
+            watchers = []
 
         if not acquired:
             self.bus.publish(ClaimRejected(agent_id=agent_id, entity_id=entity_id, holders=holders))

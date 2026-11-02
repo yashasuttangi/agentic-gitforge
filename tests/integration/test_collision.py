@@ -111,6 +111,40 @@ def test_confirmed_notice_after_target_branch_commit(forge: Forge, git_repo: Pat
     assert [tuple(r) for r in rows] == [(StalenessKind.CONFIRMED.value, None, 1)]
 
 
+def test_notices_off_records_staleness_without_injecting(git_repo: Path) -> None:
+    """``layers.notices: false``: the same collision is detected and measured, not delivered."""
+    from gitforge.config import LayerSettings
+    from gitforge.events.models import ModelCallPerceived, NoticeDelivered, StalenessDetected
+
+    agents = tuple(AgentConfig(id=i, task="t", preset="claude-code") for i in ("dev-1", "dev-2"))
+    config = RunConfig(
+        repo=git_repo, agents=agents, coordinator="memory", merge=MergeSettings(engine="git"),
+        layers=LayerSettings(notices=False),
+    )  # fmt: skip
+    forge = Forge(config, run_id="test")
+    forge.prepare()
+    try:
+        upstream = RecordingUpstream()
+        with TestClient(forge.build_app(httpx.MockTransport(upstream))) as client:
+            dev1 = Agent(client, "dev-1", forge.agent_worktrees["dev-1"].path)
+            dev1.call("Add a loyalty discount to orders.", files=(PRICING,))
+            dev2_pricing = forge.agent_worktrees["dev-2"].path / PRICING
+            edit_file(
+                dev2_pricing, "gross = unit_price * quantity", "gross = unit_price * quantity * 1.1"
+            )
+            forge.on_file_changed("dev-2", PRICING)
+            dev1.call("Continue.")
+            dev1.call("Continue.")
+    finally:
+        forge.shutdown()
+
+    assert all(OPEN_TAG not in json.dumps(body) for body in upstream.bodies)
+    assert not forge.collector.of(NoticeDelivered)
+    assert [e.kind for e in forge.collector.of(StalenessDetected)] == [StalenessKind.PENDING]
+    stale = [e.stale for e in forge.collector.of(ModelCallPerceived)]
+    assert stale == [[], ["shop/pricing.py::calculate_price"], ["shop/pricing.py::calculate_price"]]
+
+
 def test_delivered_notice_leaves_no_uninformed_staleness(forge: Forge) -> None:
     from gitforge.events.models import ModelCallPerceived
 

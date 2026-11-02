@@ -146,3 +146,21 @@ def test_submit_work_tool_only_with_a_queue(setup: Setup) -> None:
     text, is_error = call(server, "dev-1", "submit_work", message="Add discount")
     assert (text, is_error) == ("ACCEPTED: merged into main as abc; tests passed.", False)
     assert submitted == [("dev-1", "Add discount")]
+
+
+def test_claims_off_offers_only_submit_work(setup: Setup) -> None:
+    _, _, _, _, resolve = setup
+    server = build_server(None, resolve, submit=lambda agent, message: "ACCEPTED")
+    names = [t["name"] for t in rpc(server, "dev-1", "tools/list")["result"]["tools"]]
+    assert names == ["submit_work"]
+    instructions = rpc(server, "dev-1", "initialize", {"protocolVersion": "2025-06-18"})
+    assert "claim" not in instructions["result"]["instructions"]
+    error = rpc(server, "dev-1", "tools/call", {"name": "claim_entity", "arguments": {}})
+    assert "unknown tool" in error["error"]["message"]
+
+
+def test_claims_without_notices_promise_no_warnings(setup: Setup) -> None:
+    _, engine, _, _, _ = setup
+    service = ClaimService(InMemoryCoordinator(), engine, EventBus(), announce_watchers=False)
+    engine.update_context("dev-1", {PRICE: "v1"})
+    assert service.claim("dev-2", PRICE).watchers == []

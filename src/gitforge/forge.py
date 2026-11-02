@@ -127,8 +127,10 @@ class Forge:
         self.tracker = ChangeTracker(self.versions)
         self.engine = StalenessEngine(self.bus)
         coordinator = make_coordinator(config.coordinator, self.repo)
-        self.claims = ClaimService(coordinator, self.engine, self.bus)
-        self.mcp = build_server(self.claims, self._resolve_entity)
+        self.claims = ClaimService(
+            coordinator, self.engine, self.bus, announce_watchers=config.layers.notices
+        )
+        self.mcp = build_server(self._offered_claims(), self._resolve_entity)
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
 
@@ -197,12 +199,13 @@ class Forge:
             resolver=resolver,
             intents={agent.id: agent.task for agent in self.config.agents},
             on_landed=self._on_landed,
+            gate=self.config.layers.gate,
         )
         self.merge_queue.start()
         self.submissions = SubmissionService(
             self.merge_queue, self.agent_worktrees, self.config.target_branch
         )
-        self.mcp = build_server(self.claims, self._resolve_entity, submit=self.submit_work)
+        self.mcp = build_server(self._offered_claims(), self._resolve_entity, self.submit_work)
 
     def submit_work(self, agent_id: str, message: str) -> str:
         """The ``submit_work`` tool: commit, merge, test, land; returns the agent's report."""
@@ -235,6 +238,7 @@ class Forge:
             self.versions,
             self.bus,
             agent_ids=set(self.agent_worktrees),
+            inject=self.config.layers.notices,
         )
         return create_app(
             proxy,
@@ -367,6 +371,9 @@ class Forge:
     def _on_landed(self) -> None:
         if self.monitor is not None:
             self.monitor.poll()  # notify other agents now, not at the next poll
+
+    def _offered_claims(self) -> ClaimService | None:
+        return self.claims if self.config.layers.claims else None
 
     def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
         return resolve_entity(self.perception, agent_id, file_path, name)

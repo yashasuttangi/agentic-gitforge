@@ -176,6 +176,7 @@ class MergeAccepted(Event):
     agent_id: str
     commit: str
     target_branch: str
+    tests_passed: bool = True  # False only when the merge gate is off (``layers.gate``)
 
 
 @dataclass(frozen=True, kw_only=True)

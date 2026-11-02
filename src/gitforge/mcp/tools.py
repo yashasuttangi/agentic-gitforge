@@ -19,6 +19,10 @@ INSTRUCTIONS = (
     "call submit_work with a one-line summary; if it is rejected, fix the reported problem and "
     "submit again."
 )
+SUBMIT_INSTRUCTIONS = (
+    "You share this repository with other agents. When your task is done, call submit_work "
+    "with a one-line summary; if it is rejected, fix the reported problem and submit again."
+)
 
 Resolver = Callable[[str, str, str], str]  # (agent_id, file_path, entity_name) -> entity id
 Submitter = Callable[[str, str], str]  # (agent_id, message) -> result text
@@ -37,9 +41,10 @@ _ENTITY_ARGS = {
 
 
 def build_server(
-    claims: ClaimService, resolve: Resolver, submit: Submitter | None = None
+    claims: ClaimService | None, resolve: Resolver, submit: Submitter | None = None
 ) -> McpServer:
-    """The MCP server agents connect to. ``submit_work`` is offered only with a merge queue."""
+    """The MCP server agents connect to. The claim tools are offered only with ``claims``
+    (``layers.claims``), and ``submit_work`` only with a merge queue."""
 
     def entity(agent_id: str, args: dict[str, Any]) -> str:
         try:
@@ -47,6 +52,29 @@ def build_server(
         except EntityNotFound as exc:
             raise ToolError(str(exc)) from exc
 
+    tools = [] if claims is None else _claim_tools(claims, entity)
+    if submit is not None:
+        tools.append(
+            Tool(
+                SUBMIT_TOOL,
+                "Submit your work for merging. GitForge commits your workspace, merges it into "
+                "the target branch and runs the tests. Waits for the result: ACCEPTED, or "
+                "REJECTED with the failure output so you can fix it and submit again.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "message": {"type": "string", "description": "One-line summary."}
+                    },
+                    "required": ["message"],
+                },
+                lambda agent_id, args: submit(agent_id, str(args["message"])),
+            )
+        )
+    instructions = INSTRUCTIONS if claims is not None else SUBMIT_INSTRUCTIONS
+    return McpServer(SERVER_NAME, tools, instructions)
+
+
+def _claim_tools(claims: ClaimService, entity: Callable[[str, dict[str, Any]], str]) -> list[Tool]:
     def claim(agent_id: str, args: dict[str, Any]) -> str:
         return describe_claim(claims.claim(agent_id, entity(agent_id, args)))
 
@@ -65,7 +93,7 @@ def build_server(
             return "No active claims."
         return "\n".join(f"{entity_id} (claimed by {holder})" for entity_id, holder in active)
 
-    tools = [
+    return [
         Tool(
             "claim_entity",
             "Claim a function, method or class before editing it, so other agents are warned. "
@@ -86,24 +114,6 @@ def build_server(
             list_claims,
         ),
     ]
-    if submit is not None:
-        tools.append(
-            Tool(
-                SUBMIT_TOOL,
-                "Submit your work for merging. GitForge commits your workspace, merges it into "
-                "the target branch and runs the tests. Waits for the result: ACCEPTED, or "
-                "REJECTED with the failure output so you can fix it and submit again.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "message": {"type": "string", "description": "One-line summary."}
-                    },
-                    "required": ["message"],
-                },
-                lambda agent_id, args: submit(agent_id, str(args["message"])),
-            )
-        )
-    return McpServer(SERVER_NAME, tools, INSTRUCTIONS)
 
 
 def describe_claim(result: ClaimResult) -> str:

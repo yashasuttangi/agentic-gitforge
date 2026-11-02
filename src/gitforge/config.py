@@ -27,6 +27,10 @@ Example::
       timeout: 600
       resolver:                           # optional agent for same-entity conflicts
         preset: claude-code
+    layers:                               # switch layers off, e.g. to measure them (phase 6)
+      claims: true                        # offer the claim tools
+      notices: true                       # inject staleness notices (false: only recorded)
+      gate: true                          # reject merges that fail the tests (false: record only)
 """
 
 import re
@@ -52,6 +56,10 @@ MERGE_ENGINES = ("weave", "git")
 DEFAULT_VERIFY_COMMAND = ("python", "-m", "pytest", "-q")
 RESOLVER_ID = "resolver"
 """Claim stores: Weave in the main repo, or in-memory (tests, machines without Weave)."""
+
+RUN_FILE_KEYS = {
+    "repo", "target_branch", "coordinator", "proxy", "perception", "agents", "merge", "layers",
+}  # fmt: skip
 
 FAKE_UPSTREAM = "fake"
 """Special upstream value: answer model calls in-process at $0 (scripted runs, demos)."""
@@ -101,6 +109,16 @@ class MergeSettings:
 
 
 @dataclass(frozen=True)
+class LayerSettings:
+    """Which of GitForge's layers act on agents. Perception always runs, so a run with
+    ``notices`` off still records the staleness it would have reported."""
+
+    claims: bool = True
+    notices: bool = True
+    gate: bool = True
+
+
+@dataclass(frozen=True)
 class RunConfig:
     repo: Path
     agents: tuple[AgentConfig, ...]
@@ -109,6 +127,7 @@ class RunConfig:
     proxy: ProxySettings = field(default_factory=ProxySettings)
     perception: PerceptionSettings = field(default_factory=PerceptionSettings)
     merge: MergeSettings = field(default_factory=MergeSettings)
+    layers: LayerSettings = field(default_factory=LayerSettings)
 
 
 def load_run_config(path: Path) -> RunConfig:
@@ -126,7 +145,7 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
     _check_keys(
         "run file",
         data,
-        {"repo", "target_branch", "coordinator", "proxy", "perception", "agents", "merge"},
+        RUN_FILE_KEYS,
     )
     if "repo" not in data:
         raise ConfigError("run file: 'repo' is required")
@@ -152,6 +171,10 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
         raise ConfigError(f"coordinator must be one of {COORDINATORS}, got {coordinator!r}")
     perception_data = dict(data.get("perception") or {})
     _check_keys("perception", perception_data, {"min_line_length", "min_hits", "min_coverage"})
+    layers_data = dict(data.get("layers") or {})
+    _check_keys("layers", layers_data, {"claims", "notices", "gate"})
+    if not all(isinstance(v, bool) for v in layers_data.values()):
+        raise ConfigError("layers: values must be true or false")
 
     return RunConfig(
         repo=(base_dir / str(data["repo"])).resolve(),
@@ -161,6 +184,7 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
         proxy=proxy,
         perception=PerceptionSettings(**perception_data),
         merge=_parse_merge(dict(data.get("merge") or {}), base_dir, set(ids)),
+        layers=LayerSettings(**layers_data),
     )
 
 

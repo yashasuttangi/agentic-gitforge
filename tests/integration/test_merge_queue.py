@@ -180,3 +180,22 @@ def test_queue_processes_in_order(setup: Setup) -> None:
     outcomes = [f.result(timeout=60) for f in futures]
     assert [o.status for o in outcomes] == [OutcomeStatus.ACCEPTED, OutcomeStatus.ACCEPTED]
     assert [e.agent_id for e in setup.events.of(MergeAccepted)] == ["a", "b"]
+
+
+def test_gate_off_lands_a_broken_merge_and_records_it(git_repo: Path) -> None:
+    """``layers.gate: false``: tests run and are recorded, but do not decide."""
+    setup = Setup(git_repo)
+    setup.queue.gate = False
+    try:
+        tree = setup.agent("a")
+        edit_file(tree / PRICING, GROSS, BROKEN)
+        outcome = setup.submissions.submit("a", "Off by one")
+    finally:
+        setup.queue.stop()
+    assert outcome.status is OutcomeStatus.ACCEPTED and not outcome.tests_gated
+    assert outcome.commit is not None
+    assert setup.submissions.describe("a", outcome).endswith(f"as {outcome.commit[:10]}.")
+    assert "off by one" in (git_repo / PRICING).read_text()
+    [accepted] = setup.events.of(MergeAccepted)
+    assert not accepted.tests_passed
+    assert not setup.events.of(VerificationFinished)[0].passed

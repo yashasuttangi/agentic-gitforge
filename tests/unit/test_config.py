@@ -94,3 +94,23 @@ def test_agent_ids_must_start_alphanumeric() -> None:
     agents = [{"id": "_hidden", "task": "t", "preset": "p"}]
     with pytest.raises(ConfigError, match="invalid agent id"):
         parse_run_config({"repo": ".", "agents": agents}, Path("."))
+
+
+def test_layers_default_on_and_can_be_switched_off() -> None:
+    agents = [{"id": "a", "task": "t", "preset": "claude-code"}]
+    default = parse_run_config({"repo": ".", "agents": agents}, Path("."))
+    assert (default.layers.claims, default.layers.notices, default.layers.gate) == (True,) * 3
+    off = parse_run_config(
+        {"repo": ".", "agents": agents, "layers": {"notices": False, "gate": False}}, Path(".")
+    )
+    assert (off.layers.claims, off.layers.notices, off.layers.gate) == (True, False, False)
+
+
+@pytest.mark.parametrize(
+    ("layers", "message"),
+    [({"perception": False}, "unknown keys"), ({"gate": "no"}, "true or false")],
+)
+def test_invalid_layers(layers: dict[str, object], message: str) -> None:
+    data = {"repo": ".", "agents": [{"id": "a", "task": "t", "preset": "p"}], "layers": layers}
+    with pytest.raises(ConfigError, match=message):
+        parse_run_config(data, Path("."))
