@@ -2,13 +2,13 @@
 
 import importlib.util
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
 from gitforge.intent.weave import setup_repo, weave_version
+from gitforge.workspace.git import init_repo
 
 MARKER = ".gitforge-demo"
 """Marks a directory created by ``gitforge demo``, so ``--force`` only ever replaces those."""
@@ -44,12 +44,8 @@ def create_demo(root: Path, proxy_port: int, force: bool = False) -> DemoWorkspa
     (root / MARKER).write_text("Created by `gitforge demo`; safe to delete.\n")
 
     repo = root / "shop"
-    package = resources.files("gitforge.demo")
-    with resources.as_file(package / "sample_repo") as sample:
-        shutil.copytree(sample, repo, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-    _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "Sample shop")
+    copy_sample_repo(repo)
+    init_repo(repo, "Sample shop", DEMO_IDENTITY)
 
     version = weave_version()
     if version is not None:
@@ -57,6 +53,7 @@ def create_demo(root: Path, proxy_port: int, force: bool = False) -> DemoWorkspa
 
     scenario = root / "scenario"
     scenario.mkdir()
+    package = resources.files("gitforge.demo")
     for name in SCENARIO_FILES:
         text = (package / "scenario" / name).read_text()
         if name == "run.yaml":
@@ -71,9 +68,8 @@ def create_demo(root: Path, proxy_port: int, force: bool = False) -> DemoWorkspa
     return DemoWorkspace(root, repo, scenario / "run.yaml", version)
 
 
-def _git(repo: Path, *args: str) -> None:
-    name, email = DEMO_IDENTITY
-    subprocess.run(
-        ["git", "-c", f"user.name={name}", "-c", f"user.email={email}", *args],
-        cwd=repo, check=True, capture_output=True,
-    )  # fmt: skip
+def copy_sample_repo(dest: Path) -> None:
+    """Copy the sample shop shipped in the package to ``dest`` (no git repo yet)."""
+    package = resources.files("gitforge.demo")
+    with resources.as_file(package / "sample_repo") as sample:
+        shutil.copytree(sample, dest, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))

@@ -1,6 +1,8 @@
 """Thin wrapper over the git CLI (DEVELOPMENT.md §4: git via subprocess)."""
 
+import io
 import subprocess
+import tarfile
 from pathlib import Path
 
 
@@ -67,3 +69,25 @@ class Git:
     def git_dir(self) -> Path:
         """The repository's common git directory (shared by all worktrees)."""
         return (self.cwd / self.run("rev-parse", "--git-common-dir")).resolve()
+
+
+def init_repo(path: Path, message: str, identity: tuple[str, str], branch: str = "main") -> str:
+    """Make ``path`` a new git repo with everything in it committed; return the commit."""
+    name, email = identity
+    git = Git(path)
+    git.run("init", "-q", "-b", branch)
+    git.run("add", ".")
+    git.run("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "-m", message)
+    return git.rev_parse("HEAD")
+
+
+def export_tree(repo: Path, ref: str, dest: Path) -> None:
+    """Write the files of ``ref`` (no history) to the new directory ``dest``."""
+    result = subprocess.run(
+        ["git", "archive", "--format=tar", ref], cwd=repo, capture_output=True, check=False
+    )
+    if result.returncode != 0:
+        raise GitError(f"git archive {ref} failed: {result.stderr.decode().strip()}")
+    dest.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as tar:
+        tar.extractall(dest, filter="data")
