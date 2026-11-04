@@ -1,0 +1,28 @@
+steps:
+  - prompt: Add an exempt flag to calculate_tax.
+    files: [shop/pricing.py]
+  - claim: {file: shop/pricing.py, entity: calculate_tax}
+  - signal: dev-1-claimed
+  - wait: dev-2-read              # dev-2 reads before dev-1 writes, so timing never varies
+  - edit:
+      file: shop/pricing.py
+      old: "def calculate_tax(amount: float, region: str) -> float:"
+      new: "def calculate_tax(amount: float, region: str, exempt: bool = False) -> float:"
+  - edit:
+      file: shop/pricing.py
+      old: '"""Sales tax owed on `amount` in `region`."""'
+      new: '"""Sales tax owed on `amount` in `region` (none if `exempt`)."""'
+  - edit:
+      file: shop/pricing.py
+      old: "return round_money(amount * TAX_RATES[region])"
+      new: "return 0.0 if exempt else round_money(amount * TAX_RATES[region])"
+  - write:
+      file: tests/test_tax_exempt.py
+      content: |
+        from shop.pricing import calculate_tax
+
+
+        def test_exempt_pays_no_tax() -> None:
+            assert calculate_tax(100.0, "US-CA", exempt=True) == 0.0
+  - submit: {message: Add an exempt flag to calculate_tax}
+  - signal: dev-1-landed

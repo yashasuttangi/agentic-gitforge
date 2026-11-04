@@ -1,0 +1,14 @@
+description: >-
+  Both agents change calculate_tax (an exempt flag; case-insensitive regions), touching the
+  same lines. Both try to claim it first.
+repo: sample-shop
+collision:
+  kind: same entity, claimed
+  entities: [shop/pricing.py::calculate_tax]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add an exempt flag to calculate_tax.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Make tax regions case-insensitive in calculate_tax.

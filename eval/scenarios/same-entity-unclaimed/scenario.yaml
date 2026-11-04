@@ -1,0 +1,15 @@
+description: >-
+  Without claiming it, both agents change the same line of calculate_price (a bulk
+  discount; whole-cent unit prices). dev-2 has already edited when dev-1's change lands.
+repo: sample-shop
+collision:
+  kind: same entity, unclaimed
+  entities: [shop/pricing.py::calculate_price]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Give orders of 100 units or more a 5% bulk discount in calculate_price.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Round unit prices to whole cents in calculate_price.
+resolver: {script: resolver.yaml}

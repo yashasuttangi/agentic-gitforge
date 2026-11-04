@@ -1,0 +1,61 @@
+steps:
+  - prompt: Add Cart.discounted_subtotal(percent), pricing each line with calculate_price.
+    files: [shop/pricing.py, shop/cart.py]
+  - signal: dev-1-read
+  - wait: dev-2-claimed
+  - prompt: Plan the change.      # a claim warning arrives here when notices are on
+  - signal: dev-1-planned
+  - wait: dev-2-landed            # dev-1 starts writing once dev-2's change is in
+    timeout: 30
+  - if: {notice: calculate_price}
+    then:                         # warned: build on dev-2's change
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - prompt: Re-read calculate_price now that dev-2's change has landed.
+        files: [{file: shop/pricing.py, entity: calculate_price}]
+      - edit:
+          file: shop/cart.py
+          old: "def total(self, region: str) -> float:\n"
+          new: |
+            def discounted_subtotal(self, percent: float) -> float:
+                    """Subtotal with `percent` off every line."""
+                    lines = self.items.values()
+                    return round_money(
+                        sum(calculate_price(i.unit_price, i.quantity, discount=percent) for i in lines)
+                    )
+
+                def total(self, region: str) -> float:
+    else:                         # not warned: build on calculate_price as it was read
+      - prompt: Write Cart.discounted_subtotal.
+      - edit:
+          file: shop/cart.py
+          old: "def total(self, region: str) -> float:\n"
+          new: |
+            def discounted_subtotal(self, percent: float) -> float:
+                    """Subtotal with `percent` off every line."""
+                    lines = self.items.values()
+                    return round_money(
+                        sum(calculate_price(i.unit_price, i.quantity, discount_percent=percent) for i in lines)
+                    )
+
+                def total(self, region: str) -> float:
+  - write:
+      file: tests/test_discounted_subtotal.py
+      content: |
+        from shop.cart import Cart
+
+
+        def test_discounted_subtotal() -> None:
+            cart = Cart()
+            cart.add_item("book", 20.0, 2)
+            assert cart.discounted_subtotal(10) == 36.0
+  - submit: {message: Add Cart.discounted_subtotal}
+  - if: {submit: REJECTED}
+    then:                         # the test gate caught it: take the new signature
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - edit:
+          file: shop/cart.py
+          old: "discount_percent=percent"
+          new: "discount=percent"
+      - submit: {message: Use the renamed discount parameter}

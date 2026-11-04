@@ -1,0 +1,20 @@
+steps:
+  - prompt: Give orders of 100 units or more a 5% bulk discount in calculate_price.
+    files: [shop/pricing.py]
+  - signal: dev-1-read
+  - wait: dev-2-read              # dev-2 reads before dev-1 writes, so timing never varies
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity * (0.95 if quantity >= 100 else 1.0)\n"
+  - write:
+      file: tests/test_bulk_discount.py
+      content: |
+        from shop.pricing import calculate_price
+
+
+        def test_bulk_discount() -> None:
+            assert calculate_price(1.0, 100) == 95.0
+            assert calculate_price(1.0, 99) == 99.0
+  - submit: {message: Bulk discount for 100+ units}
+  - signal: dev-1-landed

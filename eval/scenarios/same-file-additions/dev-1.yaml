@@ -1,0 +1,23 @@
+steps:
+  - prompt: Add calculate_shipping(weight_kg) to shop/pricing.py.
+    files: [shop/pricing.py]
+  - edit:
+      file: shop/pricing.py
+      old: "return round_money(amount * TAX_RATES[region])\n"
+      new: |
+        return round_money(amount * TAX_RATES[region])
+
+
+        def calculate_shipping(weight_kg: float) -> float:
+            """Flat fee plus a per-kilogram rate."""
+            return round_money(4.99 + 1.25 * weight_kg)
+  - write:
+      file: tests/test_shipping.py
+      content: |
+        from shop.pricing import calculate_shipping
+
+
+        def test_calculate_shipping() -> None:
+            assert calculate_shipping(2.0) == 7.49
+  - submit: {message: Add calculate_shipping}
+  - signal: dev-1-landed

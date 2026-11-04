@@ -1,0 +1,73 @@
+resolved_pricing: &resolved |
+  """Price, discount, and tax calculations."""
+
+  TAX_RATES: dict[str, float] = {
+      "US-CA": 0.0725,
+      "US-NY": 0.04,
+      "US-OR": 0.0,
+  }
+
+
+  def round_money(amount: float) -> float:
+      """Round to whole cents."""
+      return round(amount + 1e-9, 2)
+
+
+  def apply_discount(amount: float, percent: float) -> float:
+      """Reduce `amount` by `percent` (0-100)."""
+      if not 0 <= percent <= 100:
+          raise ValueError(f"discount percent out of range: {percent}")
+      return amount * (1 - percent / 100)
+
+
+  def calculate_price(unit_price: float, quantity: int, discount_percent: float = 0.0) -> float:
+      """Price for `quantity` units after an optional percentage discount."""
+      if quantity < 0:
+          raise ValueError("quantity must be non-negative")
+      gross = unit_price * quantity
+      return round_money(apply_discount(gross, discount_percent))
+
+
+  def calculate_tax(amount: float, region: str, exempt: bool = False) -> float:
+      """Sales tax owed on `amount` in `region` (none if `exempt`)."""
+      if region.upper() not in TAX_RATES:
+          raise KeyError(f"unknown tax region: {region}")
+      return 0.0 if exempt else round_money(amount * TAX_RATES[region.upper()])
+
+steps:
+  - wait: dev-1-claimed
+  - prompt: Make tax regions case-insensitive in calculate_tax.
+    files: [shop/pricing.py]
+  - signal: dev-2-read
+  - claim: {file: shop/pricing.py, entity: calculate_tax}
+  - if: {claim: rejected}
+    then:                          # dev-1 holds it: wait for its change, then build on it
+      - wait: dev-1-landed
+        timeout: 30
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - prompt: Re-read calculate_tax after dev-1's change.
+        files: [{file: shop/pricing.py, entity: calculate_tax}]
+  - edit:
+      file: shop/pricing.py
+      old: "    if region not in TAX_RATES:"
+      new: "    if region.upper() not in TAX_RATES:"
+  - edit:
+      file: shop/pricing.py
+      old: "TAX_RATES[region])"
+      new: "TAX_RATES[region.upper()])"
+  - write:
+      file: tests/test_tax_regions.py
+      content: |
+        from shop.pricing import calculate_tax
+
+
+        def test_regions_are_case_insensitive() -> None:
+            assert calculate_tax(100.0, "us-ca") == 7.25
+  - wait: dev-1-landed             # submit after dev-1, so the merge order is fixed
+    timeout: 30
+  - submit: {message: Case-insensitive tax regions}
+  - if: {submit: REJECTED}
+    then:                          # conflict markers in pricing.py: keep both intents
+      - write: {file: shop/pricing.py, content: *resolved}
+      - submit: {message: Resolve conflict with the exempt flag}

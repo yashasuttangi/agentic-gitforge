@@ -1,0 +1,61 @@
+resolved_pricing: &resolved |
+  """Price, discount, and tax calculations."""
+
+  TAX_RATES: dict[str, float] = {
+      "US-CA": 0.0725,
+      "US-NY": 0.04,
+      "US-OR": 0.0,
+  }
+
+
+  def round_money(amount: float) -> float:
+      """Round to whole cents."""
+      return round(amount + 1e-9, 2)
+
+
+  def apply_discount(amount: float, percent: float) -> float:
+      """Reduce `amount` by `percent` (0-100)."""
+      if not 0 <= percent <= 100:
+          raise ValueError(f"discount percent out of range: {percent}")
+      return amount * (1 - percent / 100)
+
+
+  def calculate_price(unit_price: float, quantity: int, discount_percent: float = 0.0) -> float:
+      """Price for `quantity` units after an optional percentage discount."""
+      if quantity < 0:
+          raise ValueError("quantity must be non-negative")
+      gross = round_money(unit_price) * quantity * (0.95 if quantity >= 100 else 1.0)
+      return round_money(apply_discount(gross, discount_percent))
+
+
+  def calculate_tax(amount: float, region: str) -> float:
+      """Sales tax owed on `amount` in `region`."""
+      if region not in TAX_RATES:
+          raise KeyError(f"unknown tax region: {region}")
+      return round_money(amount * TAX_RATES[region])
+
+steps:
+  - prompt: Round unit prices to whole cents in calculate_price.
+    files: [shop/pricing.py]
+  - signal: dev-2-read
+  - wait: dev-1-read
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = round_money(unit_price) * quantity\n"
+  - write:
+      file: tests/test_unit_rounding.py
+      content: |
+        from shop.pricing import calculate_price
+
+
+        def test_unit_prices_are_whole_cents() -> None:
+            assert calculate_price(0.333, 3) == 0.99
+  - wait: dev-1-landed            # dev-1's change lands after dev-2 has already edited
+    timeout: 30
+  - prompt: Summarize the change before submitting.   # a notice arrives here when notices are on
+  - submit: {message: Whole-cent unit prices}
+  - if: {submit: REJECTED}
+    then:                         # conflict markers in pricing.py: combine both changes
+      - write: {file: shop/pricing.py, content: *resolved}
+      - submit: {message: Resolve conflict with the bulk discount}

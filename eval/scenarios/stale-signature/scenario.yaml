@@ -1,0 +1,14 @@
+description: >-
+  dev-2 claims calculate_price and renames its discount_percent parameter; dev-1, who has
+  calculate_price in context, writes new code that passes discount_percent by keyword.
+repo: sample-shop
+collision:
+  kind: semantic (signature change, claimed)
+  entities: [shop/pricing.py::calculate_price]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add Cart.discounted_subtotal(percent), pricing each line with calculate_price.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Rename calculate_price's discount_percent parameter to discount.

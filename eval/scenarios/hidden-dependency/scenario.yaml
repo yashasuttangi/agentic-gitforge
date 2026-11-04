@@ -1,0 +1,14 @@
+description: >-
+  dev-1 makes round_money round down; dev-2's new Cart.average_unit_price depends on it
+  through Cart.subtotal, but dev-2 never sees round_money's code, so no notice can fire.
+repo: sample-shop
+collision:
+  kind: semantic (dependency not in context)
+  entities: [shop/pricing.py::round_money]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Make round_money round down to whole cents, so customers are never overcharged.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Add Cart.average_unit_price().

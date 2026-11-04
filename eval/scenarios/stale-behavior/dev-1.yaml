@@ -1,0 +1,55 @@
+steps:
+  - prompt: Add Cart.member_total(region) with 5% off the subtotal, using apply_discount.
+    files: [shop/pricing.py, shop/cart.py]
+  - signal: dev-1-read
+  - wait: dev-2-landed
+    timeout: 30
+  - prompt: Write Cart.member_total.   # a notice arrives here when notices are on
+  - edit:
+      file: shop/cart.py
+      old: "from shop.pricing import calculate_price, calculate_tax, round_money"
+      new: "from shop.pricing import apply_discount, calculate_price, calculate_tax, round_money"
+  - if: {notice: apply_discount}
+    then:                              # told apply_discount changed: build on the new version
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - prompt: Re-read apply_discount after dev-2's change.
+        files: [{file: shop/pricing.py, entity: apply_discount}]
+      - edit:
+          file: shop/cart.py
+          old: "def total(self, region: str) -> float:\n"
+          new: |
+            def member_total(self, region: str) -> float:
+                    """Total for loyalty members: 5% off the subtotal, then tax."""
+                    subtotal = round_money(apply_discount(self.subtotal(), 0.05))
+                    return round_money(subtotal + calculate_tax(subtotal, region))
+
+                def total(self, region: str) -> float:
+    else:
+      - edit:
+          file: shop/cart.py
+          old: "def total(self, region: str) -> float:\n"
+          new: |
+            def member_total(self, region: str) -> float:
+                    """Total for loyalty members: 5% off the subtotal, then tax."""
+                    subtotal = round_money(apply_discount(self.subtotal(), 5))
+                    return round_money(subtotal + calculate_tax(subtotal, region))
+
+                def total(self, region: str) -> float:
+  - write:
+      file: tests/test_member_total.py
+      content: |
+        from shop.cart import Cart
+
+
+        def test_member_total() -> None:
+            cart = Cart()
+            cart.add_item("book", 20.0, 5)
+            assert cart.member_total("US-OR") == 95.0
+  - submit: {message: Add Cart.member_total}
+  - if: {submit: REJECTED}
+    then:
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - edit: {file: shop/cart.py, old: "apply_discount(self.subtotal(), 5)", new: "apply_discount(self.subtotal(), 0.05)"}
+      - submit: {message: Pass apply_discount a fraction}

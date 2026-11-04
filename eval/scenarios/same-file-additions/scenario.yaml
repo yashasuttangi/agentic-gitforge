@@ -1,0 +1,14 @@
+description: >-
+  Both agents add a new function at the end of shop/pricing.py (calculate_shipping and
+  format_price). No existing code changes, so nothing goes stale.
+repo: sample-shop
+collision:
+  kind: textual (same place in one file)
+  entities: []
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add calculate_shipping(weight_kg) to shop/pricing.py.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Add format_price(amount) to shop/pricing.py.

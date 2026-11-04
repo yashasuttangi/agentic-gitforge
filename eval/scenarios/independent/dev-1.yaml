@@ -1,0 +1,27 @@
+steps:
+  - prompt: Add Inventory.reserved(sku).
+    files: [shop/inventory.py, shop/orders.py]
+  - claim: {file: shop/inventory.py, entity: Inventory}
+  - edit:
+      file: shop/inventory.py
+      old: "def reserve(self, sku: str, quantity: int) -> None:\n"
+      new: |
+        def reserved(self, sku: str) -> int:
+                """Units of `sku` currently reserved."""
+                return self._reserved.get(sku, 0)
+
+            def reserve(self, sku: str, quantity: int) -> None:
+  - write:
+      file: tests/test_reserved.py
+      content: |
+        from shop.inventory import Inventory
+
+
+        def test_reserved() -> None:
+            inventory = Inventory()
+            inventory.add_stock("book", 5)
+            inventory.reserve("book", 2)
+            assert inventory.reserved("book") == 2
+  - prompt: Check the change.
+  - submit: {message: Add Inventory.reserved}
+  - signal: dev-1-landed

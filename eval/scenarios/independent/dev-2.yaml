@@ -1,0 +1,28 @@
+steps:
+  - prompt: Add Coupon.is_expired(today).
+    files: [shop/discounts.py, shop/orders.py]
+  - claim: {file: shop/discounts.py, entity: Coupon}
+  - edit:
+      file: shop/discounts.py
+      old: "min_subtotal: float = 0.0\n"
+      new: |
+        min_subtotal: float = 0.0
+
+            def is_expired(self, today: date) -> bool:
+                return today > self.expires
+  - write:
+      file: tests/test_coupon_expiry.py
+      content: |
+        from datetime import date
+
+        from shop.discounts import Coupon
+
+
+        def test_is_expired() -> None:
+            coupon = Coupon("SAVE", 10, date(2026, 1, 31))
+            assert coupon.is_expired(date(2026, 2, 1))
+            assert not coupon.is_expired(date(2026, 1, 31))
+  - wait: dev-1-landed
+    timeout: 30
+  - prompt: Check the change.
+  - submit: {message: Add Coupon.is_expired}

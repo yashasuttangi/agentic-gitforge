@@ -1,0 +1,21 @@
+steps:
+  - wait: dev-1-read
+  - prompt: Rename calculate_price's discount_percent parameter to discount.
+    files: [shop/pricing.py]
+  - claim: {file: shop/pricing.py, entity: calculate_price}
+  - signal: dev-2-claimed
+  - wait: dev-1-planned           # dev-1 makes a model call between the claim and the write
+  - edit:
+      file: shop/pricing.py
+      old: "def calculate_price(unit_price: float, quantity: int, discount_percent: float = 0.0) -> float:"
+      new: "def calculate_price(unit_price: float, quantity: int, discount: float = 0.0) -> float:"
+  - edit:
+      file: shop/pricing.py
+      old: "    return round_money(apply_discount(gross, discount_percent))"
+      new: "    return round_money(apply_discount(gross, discount))"
+  - edit:
+      file: tests/test_pricing.py
+      old: "calculate_price(10.0, 3, discount_percent=10)"
+      new: "calculate_price(10.0, 3, discount=10)"
+  - submit: {message: Rename discount_percent to discount}
+  - signal: dev-2-landed

@@ -1,0 +1,36 @@
+steps:
+  - prompt: Add Cart.average_unit_price().
+    files: [shop/cart.py]
+  - edit:
+      file: shop/cart.py
+      old: "def total(self, region: str) -> float:\n"
+      new: |
+        def average_unit_price(self) -> float:
+                """Average price per unit across the cart (0.0 when empty)."""
+                units = sum(item.quantity for item in self.items.values())
+                return round_money(self.subtotal() / units) if units else 0.0
+
+            def total(self, region: str) -> float:
+  - write:
+      file: tests/test_average_unit_price.py
+      content: |
+        from shop.cart import Cart
+
+
+        def test_average_unit_price() -> None:
+            cart = Cart()
+            cart.add_item("a", 1.0, 1)
+            cart.add_item("b", 2.0, 2)
+            assert cart.average_unit_price() == 1.67
+  - wait: dev-1-landed            # submit after dev-1, so the merge order is fixed
+    timeout: 30
+  - prompt: Run through the change once more before submitting.
+  - submit: {message: Add Cart.average_unit_price}
+  - if: {submit: REJECTED}
+    then:                         # the test gate caught it: follow the new rounding policy
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - prompt: My test failed after merging; round_money now rounds down. Update the test.
+        files: [tests/test_average_unit_price.py]
+      - edit: {file: tests/test_average_unit_price.py, old: "== 1.67", new: "== 1.66"}
+      - submit: {message: Expect rounded-down averages}

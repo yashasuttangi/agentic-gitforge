@@ -1,0 +1,30 @@
+steps:
+  - wait: dev-1-read
+  - prompt: Make apply_discount take a fraction (0-1) instead of a percent.
+    files: [shop/pricing.py, shop/orders.py]
+  - edit:
+      file: shop/pricing.py
+      old: |
+        def apply_discount(amount: float, percent: float) -> float:
+            """Reduce `amount` by `percent` (0-100)."""
+            if not 0 <= percent <= 100:
+                raise ValueError(f"discount percent out of range: {percent}")
+            return amount * (1 - percent / 100)
+      new: |
+        def apply_discount(amount: float, fraction: float) -> float:
+            """Reduce `amount` by `fraction` (0-1, e.g. 0.25 for 25% off)."""
+            if not 0 <= fraction <= 1:
+                raise ValueError(f"discount fraction out of range: {fraction}")
+            return amount * (1 - fraction)
+  - edit:
+      file: shop/pricing.py
+      old: "apply_discount(gross, discount_percent)"
+      new: "apply_discount(gross, discount_percent / 100)"
+  - edit:
+      file: shop/orders.py
+      old: "apply_discount(cart.subtotal(), discount_percent)"
+      new: "apply_discount(cart.subtotal(), discount_percent / 100)"
+  - edit: {file: tests/test_pricing.py, old: "apply_discount(200, 25)", new: "apply_discount(200, 0.25)"}
+  - edit: {file: tests/test_pricing.py, old: "apply_discount(100, 120)", new: "apply_discount(100, 1.2)"}
+  - submit: {message: apply_discount takes a fraction}
+  - signal: dev-2-landed

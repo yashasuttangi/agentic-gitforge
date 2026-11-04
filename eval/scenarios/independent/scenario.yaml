@@ -1,0 +1,14 @@
+description: >-
+  Control: dev-1 adds Inventory.reserved, dev-2 adds Coupon.is_expired; both also read
+  shop/orders.py. Nothing collides, so every layer should stay quiet.
+repo: sample-shop
+collision:
+  kind: none (control)
+  entities: []
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add Inventory.reserved(sku).
+  - id: dev-2
+    script: dev-2.yaml
+    task: Add Coupon.is_expired(today).

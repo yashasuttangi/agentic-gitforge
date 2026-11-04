@@ -1,0 +1,14 @@
+description: >-
+  dev-2, without claiming it, changes apply_discount to take a fraction instead of a percent
+  and lands it; dev-1 read apply_discount earlier and calls it with a percent.
+repo: sample-shop
+collision:
+  kind: semantic (behavior change, unclaimed)
+  entities: [shop/pricing.py::apply_discount]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add Cart.member_total(region) with 5% off the subtotal, using apply_discount.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Make apply_discount take a fraction (0-1) instead of a percent.
