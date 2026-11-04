@@ -38,7 +38,7 @@ class FingerprintIndex:
         self.remove_file(file)
         records = parse_source(source, file)
         lines = source.decode("utf-8", errors="replace").splitlines()
-        owners = _innermost_owners(records, len(lines))
+        owners = innermost_owners(records, len(lines))
 
         fps_by_entity: defaultdict[str, set[str]] = defaultdict(set)
         for line_no, entity_id in owners.items():
@@ -88,7 +88,7 @@ class FingerprintIndex:
         return len(self._entities)
 
 
-def _innermost_owners(records: list[EntityRecord], line_count: int) -> dict[int, str]:
+def innermost_owners(records: list[EntityRecord], line_count: int) -> dict[int, str]:
     """Map each 1-based line number to the id of the innermost entity covering it.
 
     Entities nest without partial overlap, so painting larger ranges first and smaller
