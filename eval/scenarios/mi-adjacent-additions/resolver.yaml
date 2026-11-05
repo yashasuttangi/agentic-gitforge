@@ -1,0 +1,3 @@
+# Scripted resolver: keeps both agents' additions.
+steps:
+  - resolve: {file: more_itertools/more.py, keep: both}

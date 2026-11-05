@@ -1,0 +1,16 @@
+description: >-
+  more-itertools: both agents add a new function right after chunked() and list it in
+  __all__ right after 'chunked'.
+repo: more-itertools
+verify: [python, -m, pytest, -q, -x, -p, no:cacheprovider, tests]
+collision:
+  kind: textual (same place in one file)
+  entities: []
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add chunked_sums(iterable, n) next to chunked.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Add chunked_lengths(iterable, n) next to chunked.
+resolver: {script: resolver.yaml}

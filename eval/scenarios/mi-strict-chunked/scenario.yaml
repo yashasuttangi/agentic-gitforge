@@ -1,0 +1,16 @@
+description: >-
+  more-itertools: dev-2 makes chunked() strict by default (updating its callers and tests)
+  and lands it; dev-1 read chunked earlier and adds chunked_sums, which relies on the short
+  last chunk.
+repo: more-itertools
+verify: [python, -m, pytest, -q, -x, -p, no:cacheprovider, tests]
+collision:
+  kind: semantic (default changed, unclaimed)
+  entities: [more_itertools/more.py::chunked]
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add chunked_sums(iterable, n), the sum of each chunk of n items.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Make chunked() strict by default.

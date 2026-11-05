@@ -1,0 +1,35 @@
+steps:
+  - prompt: Add chunked_lengths(iterable, n) next to chunked.
+    files: [{file: more_itertools/more.py, entity: chunked}]
+  - edit:
+      file: more_itertools/more.py
+      old: "    'chunked',\n"
+      new: "    'chunked',\n    'chunked_lengths',\n"
+  - edit:
+      file: more_itertools/more.py
+      old: "return iterator\n\n\ndef first("
+      new: |-
+        return iterator
+
+
+        def chunked_lengths(iterable, n):
+            """Length of each chunk of *n* items."""
+            return map(len, chunked(iterable, n))
+
+
+        def first(
+  - write:
+      file: tests/test_chunked_lengths.py
+      content: |
+        from more_itertools import chunked_lengths
+
+
+        def test_chunked_lengths() -> None:
+            assert list(chunked_lengths(range(5), 2)) == [2, 2, 1]
+  - wait: dev-1-landed            # submit after dev-1, so the merge order is fixed
+    timeout: 60
+  - submit: {message: Add chunked_lengths}
+  - if: {submit: REJECTED}
+    then:                         # conflict markers in more.py: keep both additions
+      - resolve: {file: more_itertools/more.py, keep: both}
+      - submit: {message: Resolve conflict with chunked_sums}

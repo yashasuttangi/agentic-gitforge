@@ -1,0 +1,56 @@
+steps:
+  - prompt: Add chunked_sums(iterable, n), the sum of each chunk of n items.
+    files: [{file: more_itertools/more.py, entity: chunked}]
+  - signal: dev-1-read
+  - wait: dev-2-landed
+    timeout: 60
+  - prompt: Write chunked_sums.          # a notice arrives here when notices are on
+  - edit:
+      file: more_itertools/more.py
+      old: "    'chunked',\n"
+      new: "    'chunked',\n    'chunked_sums',\n"
+  - if: {notice: chunked}
+    then:                                # told chunked changed: build on the new version
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - prompt: Re-read chunked after dev-2's change.
+        files: [{file: more_itertools/more.py, entity: chunked}]
+      - edit:
+          file: more_itertools/more.py
+          old: "yield range_object[index]\n"
+          new: |
+            yield range_object[index]
+
+
+            def chunked_sums(iterable, n):
+                """Sum each chunk of *n* items; the last chunk may be shorter."""
+                return map(sum, chunked(iterable, n, strict=False))
+    else:
+      - edit:
+          file: more_itertools/more.py
+          old: "yield range_object[index]\n"
+          new: |
+            yield range_object[index]
+
+
+            def chunked_sums(iterable, n):
+                """Sum each chunk of *n* items; the last chunk may be shorter."""
+                return map(sum, chunked(iterable, n))
+  - write:
+      file: tests/test_chunked_sums.py
+      content: |
+        from more_itertools import chunked_sums
+
+
+        def test_chunked_sums() -> None:
+            assert list(chunked_sums([1, 2, 3, 4, 5], 2)) == [3, 7, 5]
+  - submit: {message: Add chunked_sums}
+  - if: {submit: REJECTED}
+    then:
+      - sync: main
+      - sleep: 1.0            # let the watcher index the merged files
+      - edit:
+          file: more_itertools/more.py
+          old: "map(sum, chunked(iterable, n))"
+          new: "map(sum, chunked(iterable, n, strict=False))"
+      - submit: {message: chunked_sums keeps the short last chunk}

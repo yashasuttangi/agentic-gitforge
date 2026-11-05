@@ -1,0 +1,30 @@
+steps:
+  - prompt: Add chunked_sums(iterable, n) next to chunked.
+    files: [{file: more_itertools/more.py, entity: chunked}]
+  - edit:
+      file: more_itertools/more.py
+      old: "    'chunked',\n"
+      new: "    'chunked',\n    'chunked_sums',\n"
+  - edit:
+      file: more_itertools/more.py
+      old: "return iterator\n\n\ndef first("
+      new: |-
+        return iterator
+
+
+        def chunked_sums(iterable, n):
+            """Sum each chunk of *n* items."""
+            return map(sum, chunked(iterable, n))
+
+
+        def first(
+  - write:
+      file: tests/test_chunked_sums.py
+      content: |
+        from more_itertools import chunked_sums
+
+
+        def test_chunked_sums() -> None:
+            assert list(chunked_sums([1, 2, 3, 4, 5], 2)) == [3, 7, 5]
+  - submit: {message: Add chunked_sums}
+  - signal: dev-1-landed

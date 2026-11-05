@@ -22,3 +22,6 @@ build/
 
 # `gitforge demo` workspace (created in the current directory)
 gitforge-demo/
+
+# `gitforge eval run`: clones of the real repos it evaluates on
+eval/.cache/
