@@ -17,6 +17,9 @@ dependencies = [
     "websockets>=13",
 ]
 
+[project.optional-dependencies]
+eval = ["matplotlib>=3.8"]  # plots for `gitforge eval run`
+
 [project.scripts]
 gitforge = "gitforge.cli:app"
 
@@ -56,7 +59,7 @@ files = ["src", "tests"]
 exclude = ["tests/fixtures/", "src/gitforge/demo/sample_repo/"]
 
 [[tool.mypy.overrides]]
-module = ["tree_sitter_python"]
+module = ["tree_sitter_python", "matplotlib", "matplotlib.*"]  # matplotlib: optional extra
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

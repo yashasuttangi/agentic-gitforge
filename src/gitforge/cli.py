@@ -1,8 +1,9 @@
 """Command-line entry point: ``gitforge <command>``.
 
-Commands: ``init`` (prepare a target repo), ``run`` (agents + engine), ``proxy`` (standalone
-model proxy), ``inspect`` (entities seen per call), ``claims`` (active claims),
-``clean`` (remove GitForge worktrees).
+Commands: ``init`` (prepare a target repo), ``run`` (agents + engine), ``demo`` (scripted
+showcase), ``dashboard`` (replay runs), ``proxy`` (standalone model proxy), ``inspect``
+(entities seen per call), ``claims`` (active claims), ``clean`` (remove GitForge worktrees),
+``eval`` (evaluation: ``eval run``, ``eval list``).
 """
 
 import asyncio
@@ -18,6 +19,7 @@ from rich.table import Table
 
 from gitforge.config import ConfigError, PerceptionSettings, ProxySettings, load_run_config
 from gitforge.dashboard.server import DEFAULT_DASHBOARD_PORT, serve_alongside
+from gitforge.eval.cli import eval_app
 from gitforge.perception.index import FingerprintIndex
 from gitforge.perception.matcher import LineMatcher
 from gitforge.perception.replay import CallContext, context_sets
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from gitforge.forge import Forge, RunSummary
 
 app = typer.Typer(help="GitForge: track what each AI agent sees and changes.", no_args_is_help=True)
+app.add_typer(eval_app, name="eval")
 console = Console()
 
 _proxy_defaults = ProxySettings()

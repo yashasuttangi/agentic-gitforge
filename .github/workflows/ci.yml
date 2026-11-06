@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --extra eval  # eval extra: plot tests
       - name: Lint
         run: |
           uv run ruff check .
