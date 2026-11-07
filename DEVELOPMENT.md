@@ -86,6 +86,7 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | Dashboard | FastAPI WebSocket (`websockets`) + TypeScript, Cytoscape.js, esbuild | Graph of agents ↔ entities; built bundle committed ([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)) |
 | Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
 | Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | Run files are YAML (`PyYAML`) |
+| Evaluation | scripted agents + fake upstream; matplotlib (optional `eval` extra) | `gitforge eval run`, $0 and reproducible ([ADR 0011](docs/decisions/0011-evaluation.md)) |
 
 ---
 
@@ -99,8 +100,8 @@ gitforge/
 ├── README.md                   # user-facing quick start
 ├── pyproject.toml
 ├── src/gitforge/
-│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean
-│   ├── config.py               # settings + YAML run file (agents, proxy, perception)
+│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean / eval
+│   ├── config.py               # settings + YAML run file (agents, proxy, perception, merge, layers)
 │   ├── forge.py                # wires all layers together for one `gitforge run`
 │   ├── serving.py              # embedded uvicorn servers; Ctrl+C / SIGTERM stop runs cleanly
 │   ├── store/
@@ -161,16 +162,24 @@ gitforge/
 │   ├── dashboard/
 │   │   ├── server.py           # runs API + WebSocket stream of the event log
 │   │   └── static/             # index.html, style.css, app.js (built from ui/dashboard)
-│   └── demo/
-│       ├── setup.py            # `gitforge demo` workspace: git repo + filled-in run file
-│       ├── scenario/           # paced three-agent showcase (run file + agent scripts)
-│       └── sample_repo/        # small Python shop used by the demo and the tests
+│   ├── demo/
+│   │   ├── setup.py            # `gitforge demo` workspace: git repo + filled-in run file
+│   │   ├── scenario/           # paced three-agent showcase (run file + agent scripts)
+│   │   └── sample_repo/        # small Python shop used by the demo, the tests and the eval
+│   └── eval/                   # `gitforge eval`: phase 6 evaluation
+│       ├── configs.py          # the four layer configurations
+│       ├── scenarios.py        # scenario.yaml -> run config per configuration
+│       ├── repos.py            # sample shop + pinned real repo (more-itertools), fresh git copy per run
+│       ├── runner.py           # one scenario x configuration run, final check on the target branch
+│       ├── metrics.py          # first stage that caught the collision, rework, stale calls, cost
+│       ├── matching.py         # labeled prompts -> matcher precision/recall
+│       ├── report.py           # results.json + results.md
+│       └── plots.py            # SVG plots (optional matplotlib extra)
 ├── ui/dashboard/               # dashboard UI sources (TypeScript), tests, esbuild config
 ├── scripts/record_demo.py      # records docs/assets/demo.gif with Playwright
 ├── eval/
-│   ├── scenarios/              # scripted collision scenarios (run files + agent scripts)
-│   ├── run.py                  # (later)
-│   └── analyze.py              # (later)
+│   ├── scenarios/              # evaluation scenarios (scenario.yaml) + showcase run files
+│   └── results/                # committed output of `gitforge eval run` (tables, JSON, plots)
 ├── tests/
 │   ├── unit/ integration/ replay/ e2e/
 │   └── fixtures/sessions/      # recorded sessions + hand-checked context sets
@@ -349,12 +358,18 @@ showcase from a fresh copy of the repository; `gitforge dashboard` replays any r
 **Checkpoint:** launch post with the demo video.
 
 ### Phase 6 — Evaluation (weeks 11–12)
-- [ ] 5–10 scripted collision scenarios on the sample repo (and one real repo)
-- [ ] Configurations: none / Weave only / Weave + perception / all layers
-- [ ] Metrics: conflicts caught per stage, broken merges, wasted agent work, tokens and cost
-- [ ] Matching precision/recall against hand-labeled context sets
+- [x] 5–10 scripted collision scenarios on the sample repo (and one real repo): 7 on the sample shop, 2 on more-itertools 11.2.1
+- [x] Configurations: none / Weave only / Weave + perception / all layers (run-file `layers:` switches)
+- [x] Metrics: conflicts caught per stage, broken merges, wasted agent work (rework, stale calls), tokens and cost
+- [x] Matching precision/recall against labeled context sets (generated prompts labeled by construction, plus the hand-checked session)
 
 **Done when:** results table and plots are reproducible with `gitforge eval run`.
+**Status:** met: `gitforge eval run` writes `eval/results/` (tables, JSON, SVG plots). Two
+consecutive runs produced identical files. Final result correct in 5/9 scenarios with plain
+git, 5/9 with Weave, 8/9 with notices added and 9/9 with every layer
+([results](eval/results/results.md), [ADR 0011](docs/decisions/0011-evaluation.md)). The agents
+are scripted to act on what they are told; real-agent runs (and the real sessions for phase 1)
+still need the spending cap.
 **Checkpoint post:** results with real numbers.
 
 ### Phase 7 — Forge shell (weeks 13–16)
@@ -398,6 +413,8 @@ Do these before writing much code. Each one can change the design.
 - **Replay tests**: run perception over recorded real logs and compare against stored expected context sets.
 - **Dashboard UI tests**: the event-folding state is unit-tested with `node --test` (`ui/dashboard/test/`); the server's WebSocket stream is tested from Python; CI checks the committed bundle matches the sources.
 - **Signal tests**: Ctrl+C and SIGTERM during a run must stop every agent and exit promptly.
+- **Evaluation**: `gitforge eval run` doubles as a regression check of the whole engine. Unit
+  tests cover classification, labels and reports; end-to-end tests run scenarios without Weave.
 - **Real-agent smoke tests**: a small number, run manually or nightly, under the spending cap.
 
 ---
@@ -427,7 +444,8 @@ Do these before writing much code. Each one can change the design.
 
 | Item | Risk | Plan |
 |---|---|---|
-| Prompt matching accuracy | Agents see truncated or reformatted code | Measure precision/recall; upgrade to winnowing if needed |
+| Prompt matching accuracy | Agents see truncated or reformatted code | Measured in phase 6 ([results](eval/results/results.md)): whole files, entities and reformatted code are matched with recall 1.0. Gaps: grep output (`path:N:` prefixes) and diff `-` lines are not stripped; on more-itertools, tiny methods with one fingerprinted line (`__iter__`) and near-duplicate functions cause false positives. Strip grep/diff prefixes; weigh rare lines over common ones; winnowing if needed |
+| Watcher lag after a merge | An agent that merges the target branch and reads at once is matched against its index before the watcher catches up | Scenarios wait a second after `sync`; flush the agent's watcher when GitForge itself merges into a worktree |
 | Dependencies not shown verbatim | Agent relies on summaries or earlier reasoning | Report coverage honestly; treat as a known limit |
 | Proxy compatibility | Not every agent allows a custom endpoint | Verify in week 1; choose agents that do |
 | Notice overload | Too many notices confuse agents | Notify only when the change touches what the agent saw; tune thresholds |

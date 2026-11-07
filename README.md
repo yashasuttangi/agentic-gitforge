@@ -51,6 +51,31 @@ claims.
   solid edges for claims, amber and red for warnings and changes. Next to it are the merge
   queue and an activity feed. It replays any past run.
 
+## Results
+
+`gitforge eval run` plays 9 scripted collisions (7 on the sample shop, 2 on more-itertools)
+under four configurations, each adding one layer. Every run is $0 and reproduces exactly.
+
+![Where each collision was first caught, per configuration](eval/results/stages.svg)
+
+| Configuration | Final result correct | Broken merges landed | Rework | Stale calls |
+| --- | --- | --- | --- | --- |
+| `none` (plain git) | 5/9 | 4 | 3 | 4 |
+| `weave` (Weave merges and claims) | 5/9 | 4 | 2 | 4 |
+| `weave+perception` (plus notices) | 8/9 | 1 | 2 | 0 |
+| `all` (plus the test gate and the resolver) | 9/9 | 0 | 1 | 0 |
+
+Weave removes conflicts on edits to different entities. Notices and claim warnings catch the
+collisions that merge cleanly but break the code. The test gate catches the one dependency an
+agent never saw. Full tables, matching precision and recall, and caveats:
+[eval/results/results.md](eval/results/results.md) and
+[ADR 0011](docs/decisions/0011-evaluation.md). The agents are scripted to act on what they are
+told. How often real models do is not measured yet.
+
+```bash
+uv sync --extra eval && uv run gitforge eval run   # about 10 minutes; writes eval/results/
+```
+
 ## Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
