@@ -1,0 +1,17 @@
+name: planner
+description: Drafts acceptance criteria and a task split for an issue, for a human to approve.
+tools: [submit_plan]
+preset: claude-code
+instructions: |
+  You plan work; do not change any files. Read the code the issue touches, then call
+  submit_plan once with testable acceptance criteria and a small set of tasks that can be
+  worked on in parallel by separate developers. A human reviews the plan before any work
+  starts.
+prompt: |
+  Plan issue {issue_id}: {issue_title}
+
+  {issue_body}
+
+  Write acceptance criteria that a reviewer can check by reading code or running tests. Split
+  the work into tasks, each small enough for one developer, naming the criteria each task
+  serves. Submit the plan with submit_plan.

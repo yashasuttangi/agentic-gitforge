@@ -11,7 +11,8 @@ every component ──► event bus ──► SQLite recorder
 import asyncio
 import functools
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from gitforge.agents.presets import LaunchContext, build_command
+from gitforge.agents.roles import apply_role, load_roles
 from gitforge.agents.runner import AgentProcess, AgentRunner
 from gitforge.config import (
     FAKE_UPSTREAM,
@@ -49,7 +51,8 @@ from gitforge.events.models import (
 from gitforge.intent.claims import ClaimService, resolve_entity
 from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
 from gitforge.intent.weave import WeaveCoordinator, require_weave
-from gitforge.mcp.tools import build_server
+from gitforge.mcp.server import McpServer, Tool
+from gitforge.mcp.tools import SUBMIT_TOOL, build_server
 from gitforge.merge.engine import GitMergeEngine, MergeEngine, WeaveMergeEngine
 from gitforge.merge.queue import MergeQueue
 from gitforge.merge.resolver import AgentResolver
@@ -110,8 +113,15 @@ def make_coordinator(kind: str, repo: Path) -> Coordinator:
 
 
 class Forge:
-    def __init__(self, config: RunConfig, run_id: str | None = None) -> None:
+    """One run. ``extra_tools`` are offered on the MCP endpoint next to the built-in ones
+    (e.g. ``submit_plan`` for a planning run); each agent sees only its role's tools."""
+
+    def __init__(
+        self, config: RunConfig, run_id: str | None = None, extra_tools: Sequence[Tool] = ()
+    ) -> None:
+        config = with_roles(config)
         self.config = config
+        self.extra_tools = list(extra_tools)
         self.run_id = run_id or new_run_id()
         self.repo = config.repo
         self.state_dir = self.repo / STATE_DIR
@@ -130,7 +140,7 @@ class Forge:
         self.claims = ClaimService(
             coordinator, self.engine, self.bus, announce_watchers=config.layers.notices
         )
-        self.mcp = build_server(self._offered_claims(), self._resolve_entity)
+        self.mcp = self._build_mcp()
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
 
@@ -205,7 +215,12 @@ class Forge:
         self.submissions = SubmissionService(
             self.merge_queue, self.agent_worktrees, self.config.target_branch
         )
-        self.mcp = build_server(self._offered_claims(), self._resolve_entity, self.submit_work)
+        self.mcp = self._build_mcp(submit=self.submit_work)
+
+    def add_tools(self, tools: Sequence[Tool]) -> None:
+        """Offer more MCP tools (call before the run starts)."""
+        self.extra_tools.extend(tools)
+        self.mcp = self._build_mcp()
 
     def submit_work(self, agent_id: str, message: str) -> str:
         """The ``submit_work`` tool: commit, merge, test, land; returns the agent's report."""
@@ -364,7 +379,11 @@ class Forge:
             await asyncio.sleep(0.1)
 
     def _submit_leftovers(self, agent_id: str) -> None:
-        """Queue work an agent left unsubmitted when it exited (its outcome is recorded)."""
+        """Queue work an agent left unsubmitted when it exited (its outcome is recorded).
+        Only for roles that submit work: a QA or planning agent's edits never merge."""
+        agent = next(a for a in self.config.agents if a.id == agent_id)
+        if agent.tools is not None and SUBMIT_TOOL not in agent.tools:
+            return
         if self.submissions is not None and self.submissions.has_unsubmitted_work(agent_id):
             self.submissions.submit_async(agent_id, f"Work left by {agent_id} when it exited")
 
@@ -372,8 +391,19 @@ class Forge:
         if self.monitor is not None:
             self.monitor.poll()  # notify other agents now, not at the next poll
 
-    def _offered_claims(self) -> ClaimService | None:
-        return self.claims if self.config.layers.claims else None
+    def _build_mcp(self, submit: Callable[[str, str], str] | None = None) -> McpServer:
+        claims = self.claims if self.config.layers.claims else None
+        agents = [*self.config.agents]
+        if self.config.merge.resolver is not None:
+            agents.append(self.config.merge.resolver)
+        allowed = {a.id: a.tools for a in agents}
+        return build_server(
+            claims,
+            self._resolve_entity,
+            submit,
+            extra=self.extra_tools,
+            access=lambda agent_id: allowed.get(agent_id, ()),
+        )
 
     def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
         return resolve_entity(self.perception, agent_id, file_path, name)
@@ -391,6 +421,17 @@ class Forge:
             self.engine.record_change(
                 change.agent_id, change.entity_id, change.base_version, change.new_version
             )
+
+
+def with_roles(config: RunConfig) -> RunConfig:
+    """``config`` with each agent's tools and instructions filled in from its role."""
+    roles = load_roles(config.repo)
+    resolver = config.merge.resolver
+    return replace(
+        config,
+        agents=tuple(apply_role(a, roles) for a in config.agents),
+        merge=replace(config.merge, resolver=apply_role(resolver, roles) if resolver else None),
+    )
 
 
 def run_log_path(repo: Path, run_id: str, agent_id: str) -> Path:

@@ -6,7 +6,7 @@ the protocol code. The HTTP route lives in the proxy (``/agents/<agent_id>/mcp``
 URL identifies the agent (docs/decisions/0008-claims-via-gitforge-mcp.md).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +25,7 @@ class ToolError(Exception):
 
 
 ToolHandler = Callable[[str, dict[str, Any]], str]  # (agent_id, arguments) -> text
+ToolAccess = Callable[[str], Collection[str] | None]  # agent_id -> allowed tools (None: all)
 
 
 @dataclass(frozen=True)
@@ -43,10 +44,23 @@ class Tool:
 
 
 class McpServer:
-    def __init__(self, name: str, tools: list[Tool], instructions: str = "") -> None:
+    """``access`` limits which tools each agent sees and may call (e.g. by its role)."""
+
+    def __init__(
+        self,
+        name: str,
+        tools: list[Tool],
+        instructions: str = "",
+        access: ToolAccess | None = None,
+    ) -> None:
         self.name = name
         self.instructions = instructions
         self.tools = {tool.name: tool for tool in tools}
+        self.access = access
+
+    def tools_for(self, agent_id: str) -> list[Tool]:
+        allowed = self.access(agent_id) if self.access is not None else None
+        return [t for t in self.tools.values() if allowed is None or t.name in allowed]
 
     def handle(self, agent_id: str, message: Any) -> dict[str, Any] | None:
         """Response to one JSON-RPC message, or ``None`` for notifications."""
@@ -62,7 +76,7 @@ class McpServer:
             case "ping":
                 return _result(request_id, {})
             case "tools/list":
-                return _result(request_id, {"tools": [t.spec() for t in self.tools.values()]})
+                return _result(request_id, {"tools": [t.spec() for t in self.tools_for(agent_id)]})
             case "tools/call":
                 return self._call_tool(agent_id, request_id, params)
             case method:
@@ -79,7 +93,7 @@ class McpServer:
         }
 
     def _call_tool(self, agent_id: str, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
-        tool = self.tools.get(str(params.get("name")))
+        tool = {t.name: t for t in self.tools_for(agent_id)}.get(str(params.get("name")))
         if tool is None:
             return _error(request_id, INVALID_PARAMS, f"unknown tool: {params.get('name')}")
         try:

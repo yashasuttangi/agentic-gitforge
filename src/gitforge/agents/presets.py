@@ -18,10 +18,14 @@ class LaunchContext:
 
 
 # Tools a Claude Code agent may use without prompting: file tools, tests, GitForge's MCP tools.
-CLAUDE_CODE_TOOLS = ",".join(
-    ["Read", "Edit", "Write", "Glob", "Grep", "Bash(python -m pytest:*)"]
-    + [f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES]
-)
+FILE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash(python -m pytest:*)")
+CLAUDE_CODE_TOOLS = ",".join([*FILE_TOOLS, *(f"mcp__{SERVER_NAME}__{n}" for n in TOOL_NAMES)])
+
+
+def claude_code_tools(gitforge_tools: tuple[str, ...] | None) -> str:
+    """``--allowedTools``: file tools plus the agent's GitForge tools (all when ``None``)."""
+    names = TOOL_NAMES if gitforge_tools is None else gitforge_tools
+    return ",".join([*FILE_TOOLS, *(f"mcp__{SERVER_NAME}__{n}" for n in names)])
 
 
 def claude_code(agent: AgentConfig, ctx: LaunchContext) -> list[str]:
@@ -35,9 +39,9 @@ def claude_code(agent: AgentConfig, ctx: LaunchContext) -> list[str]:
         "claude", "-p", agent.task,
         "--mcp-config", json.dumps(mcp_config),
         "--strict-mcp-config",
-        "--append-system-prompt", INSTRUCTIONS,
+        "--append-system-prompt", agent.instructions or INSTRUCTIONS,
         "--permission-mode", "acceptEdits",
-        "--allowedTools", CLAUDE_CODE_TOOLS,
+        "--allowedTools", claude_code_tools(agent.tools),
     ]  # fmt: skip
     if agent.model:
         command += ["--model", agent.model]

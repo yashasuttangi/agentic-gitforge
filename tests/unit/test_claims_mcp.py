@@ -164,3 +164,17 @@ def test_claims_without_notices_promise_no_warnings(setup: Setup) -> None:
     service = ClaimService(InMemoryCoordinator(), engine, EventBus(), announce_watchers=False)
     engine.update_context("dev-1", {PRICE: "v1"})
     assert service.claim("dev-2", PRICE).watchers == []
+
+
+def test_tools_are_limited_per_agent(setup: Setup) -> None:
+    service, _, _, _, resolve = setup
+    allowed = {"dev-1": ("claim_entity",), "qa": ()}
+    server = build_server(service, resolve, submit=lambda a, m: "ok",
+                          access=lambda agent: allowed.get(agent))  # fmt: skip
+    names = [t["name"] for t in rpc(server, "dev-1", "tools/list")["result"]["tools"]]
+    assert names == ["claim_entity"]
+    assert rpc(server, "qa", "tools/list")["result"]["tools"] == []
+    denied = rpc(server, "dev-1", "tools/call", {"name": "submit_work", "arguments": {}})
+    assert "unknown tool" in denied["error"]["message"]
+    everything = [t["name"] for t in rpc(server, "other", "tools/list")["result"]["tools"]]
+    assert "submit_work" in everything  # None from access: no limit

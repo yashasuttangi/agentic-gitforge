@@ -1,16 +1,18 @@
 """GitForge's MCP tools: claims (intent layer) and, when a merge queue runs, work submission."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from gitforge.intent.claims import ClaimResult, ClaimService, ClaimStatus, EntityNotFound
-from gitforge.mcp.server import McpServer, Tool, ToolError
+from gitforge.mcp.server import McpServer, Tool, ToolAccess, ToolError
 
 SERVER_NAME = "gitforge"
 
 CLAIM_TOOLS = ("claim_entity", "release_entity", "list_claims")
 SUBMIT_TOOL = "submit_work"
-TOOL_NAMES = (*CLAIM_TOOLS, SUBMIT_TOOL)
+PLAN_TOOL = "submit_plan"
+CRITERIA_TOOL = "report_criteria"
+TOOL_NAMES = (*CLAIM_TOOLS, SUBMIT_TOOL)  # offered to every run's agents (by role)
 
 INSTRUCTIONS = (
     "You share this repository with other agents. Before editing a function, method or class, "
@@ -41,10 +43,15 @@ _ENTITY_ARGS = {
 
 
 def build_server(
-    claims: ClaimService | None, resolve: Resolver, submit: Submitter | None = None
+    claims: ClaimService | None,
+    resolve: Resolver,
+    submit: Submitter | None = None,
+    extra: Sequence[Tool] = (),
+    access: ToolAccess | None = None,
 ) -> McpServer:
     """The MCP server agents connect to. The claim tools are offered only with ``claims``
-    (``layers.claims``), and ``submit_work`` only with a merge queue."""
+    (``layers.claims``), ``submit_work`` only with a merge queue, and ``extra`` tools as given
+    (e.g. ``submit_plan`` for a planning run). ``access`` limits tools per agent (its role)."""
 
     def entity(agent_id: str, args: dict[str, Any]) -> str:
         try:
@@ -70,8 +77,9 @@ def build_server(
                 lambda agent_id, args: submit(agent_id, str(args["message"])),
             )
         )
+    tools.extend(extra)
     instructions = INSTRUCTIONS if claims is not None else SUBMIT_INSTRUCTIONS
-    return McpServer(SERVER_NAME, tools, instructions)
+    return McpServer(SERVER_NAME, tools, instructions, access)
 
 
 def _claim_tools(claims: ClaimService, entity: Callable[[str, dict[str, Any]], str]) -> list[Tool]:

@@ -1,0 +1,8 @@
+name: resolver
+description: Resolves same-entity merge conflicts in the merge queue's integration worktree.
+tools: []
+preset: claude-code
+instructions: |
+  You resolve merge conflicts. Keep both intents where possible, remove every conflict
+  marker, and do not commit: GitForge commits the resolution and runs the tests.
+prompt: "{task_intent}"

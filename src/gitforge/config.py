@@ -98,6 +98,8 @@ class AgentConfig:
     script: Path | None = None  # scripted fake agent (absolute path)
     model: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
+    instructions: str = ""  # appended system prompt; from the role unless set
+    tools: tuple[str, ...] | None = None  # GitForge MCP tools allowed; None: from the role
 
 
 @dataclass(frozen=True)
@@ -198,7 +200,9 @@ def _parse_merge(data: dict[str, Any], base_dir: Path, agent_ids: set[str]) -> M
         raise ConfigError("merge.verify must be a non-empty list of strings")
     resolver = None
     if data.get("resolver") is not None:
-        resolver_data = {"id": RESOLVER_ID, "task": "(resolution prompt)", **data["resolver"]}
+        resolver_data = {
+            "id": RESOLVER_ID, "role": "resolver", "task": "(resolution prompt)", **data["resolver"]
+        }  # fmt: skip
         resolver = _parse_agent(resolver_data, base_dir)
         if resolver.id in agent_ids:
             raise ConfigError(f"resolver id {resolver.id!r} clashes with an agent id")
