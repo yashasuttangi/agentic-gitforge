@@ -143,7 +143,11 @@ def load_run_config(path: Path) -> RunConfig:
     return parse_run_config(data, base_dir=path.parent.resolve())
 
 
-def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
+def parse_run_config(
+    data: Mapping[str, Any], base_dir: Path, require_agents: bool = True
+) -> RunConfig:
+    """Validate run-file data. ``require_agents=False`` parses settings only (e.g. a
+    project's settings, whose agents come from an issue plan)."""
     _check_keys(
         "run file",
         data,
@@ -151,8 +155,8 @@ def parse_run_config(data: Mapping[str, Any], base_dir: Path) -> RunConfig:
     )
     if "repo" not in data:
         raise ConfigError("run file: 'repo' is required")
-    agents_data = data.get("agents")
-    if not isinstance(agents_data, list) or not agents_data:
+    agents_data = data.get("agents", [] if not require_agents else None)
+    if not isinstance(agents_data, list) or (require_agents and not agents_data):
         raise ConfigError("run file: 'agents' must be a non-empty list")
 
     agents = tuple(_parse_agent(a, base_dir) for a in agents_data)
