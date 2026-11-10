@@ -153,3 +153,21 @@ def test_event_log_and_readers(tmp_path: Path) -> None:
     assert second["payload"] == {"agent_id": "A", "entity_id": "e"}
     assert events_after(reader, "r1", second["id"]) == []
     assert events_after(reader, "other", 0) == []
+
+
+def test_issue_tasks_and_verdicts_recorded() -> None:
+    from gitforge.events.models import AgentExited, CriterionReported, TaskAssigned
+
+    db, bus = _setup()
+    bus.publish(TaskAssigned(issue_id="gh-1", task_id="T1", agent_id="dev-t1", role="dev",
+                             intent="Add shipping"))  # fmt: skip
+    bus.publish(TaskAssigned(issue_id="gh-1", task_id="T2", agent_id="dev-t2", role="dev",
+                             intent="Format prices"))  # fmt: skip
+    bus.publish(AgentExited(agent_id="dev-t1", returncode=0))
+    bus.publish(AgentExited(agent_id="dev-t2", returncode=1))
+    bus.publish(CriterionReported(issue_id="gh-1", criterion_id="AC1", agent_id="qa",
+                                  verdict="pass", evidence="ran tests"))  # fmt: skip
+    rows = db.query("SELECT task_id, agent_id, status FROM tasks ORDER BY task_id")
+    assert [tuple(r) for r in rows] == [("T1", "dev-t1", "done"), ("T2", "dev-t2", "failed")]
+    [verdict] = db.query("SELECT criterion_id, verdict, evidence FROM criteria_results")
+    assert tuple(verdict) == ("AC1", "pass", "ran tests")

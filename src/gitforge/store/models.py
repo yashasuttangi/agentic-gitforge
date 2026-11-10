@@ -3,7 +3,7 @@
 Differences from the DEVELOPMENT.md §6 sketch (docs/decisions/0006-runs-and-worktrees.md):
 rows carry a ``run_id`` because agent ids repeat across runs, and ``model_calls`` points at
 its JSONL ``log_path`` (request and response live in the same record). Tables for later
-phases (tasks) arrive with their own migrations.
+phases arrive with their own migrations (5: tasks and criteria results, phase 7).
 """
 
 MIGRATIONS: list[str] = [
@@ -118,5 +118,29 @@ MIGRATIONS: list[str] = [
         payload TEXT NOT NULL
     );
     CREATE INDEX idx_events_run ON events (run_id, id);
+    """,
+    # 5: phase 7, issue work: the task each agent was given, and QA verdicts per criterion
+    """
+    CREATE TABLE tasks (
+        run_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        intent_text TEXT NOT NULL,
+        status TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        PRIMARY KEY (run_id, task_id)
+    );
+    CREATE TABLE criteria_results (
+        run_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL,
+        criterion_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        PRIMARY KEY (run_id, criterion_id)
+    );
     """,
 ]

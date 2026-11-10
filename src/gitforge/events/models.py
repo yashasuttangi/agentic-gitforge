@@ -195,3 +195,33 @@ class EngineError(Event):
 
     source: str
     message: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanSubmitted(Event):
+    """A planner drafted acceptance criteria and tasks for an issue (awaiting approval)."""
+
+    issue_id: str
+    agent_id: str
+    criteria: int
+    tasks: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class TaskAssigned(Event):
+    issue_id: str
+    task_id: str
+    agent_id: str
+    role: str
+    intent: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class CriterionReported(Event):
+    """A QA verdict on one acceptance criterion."""
+
+    issue_id: str
+    criterion_id: str
+    agent_id: str
+    verdict: str  # "pass" or "fail"
+    evidence: str

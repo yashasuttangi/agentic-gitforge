@@ -9,6 +9,7 @@ from gitforge.events.models import (
     AgentStarted,
     ClaimAcquired,
     ClaimReleased,
+    CriterionReported,
     EngineError,
     EntityChanged,
     Event,
@@ -23,6 +24,7 @@ from gitforge.events.models import (
     RunStarted,
     StalenessDetected,
     StalenessKind,
+    TaskAssigned,
     VerificationFinished,
     WorkSubmitted,
 )
@@ -96,6 +98,10 @@ class Recorder:
                     "UPDATE agents SET status = 'exited', returncode = ?"
                     " WHERE run_id = ? AND id = ?",
                     (event.returncode, run, event.agent_id),
+                )
+                db.execute(
+                    "UPDATE tasks SET status = ? WHERE run_id = ? AND agent_id = ?",
+                    ("done" if event.returncode == 0 else "failed", run, event.agent_id),
                 )
             case ModelCallPerceived():
                 for entity_id, version in event.context.items():
@@ -191,3 +197,15 @@ class Recorder:
                     "INSERT INTO engine_errors (run_id, source, message, ts) VALUES (?, ?, ?, ?)",
                     (run, event.source, event.message, event.ts),
                 )
+            case TaskAssigned():
+                db.execute(
+                    "INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, 'assigned', ?)",
+                    (run, event.issue_id, event.task_id, event.agent_id, event.role,
+                     event.intent, event.ts),
+                )  # fmt: skip
+            case CriterionReported():
+                db.execute(
+                    "INSERT OR REPLACE INTO criteria_results VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (run, event.issue_id, event.criterion_id, event.agent_id, event.verdict,
+                     event.evidence, event.ts),
+                )  # fmt: skip
