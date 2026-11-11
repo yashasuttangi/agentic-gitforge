@@ -14,6 +14,7 @@ Run as ``python -m gitforge.agents.scripted <script.yaml>`` inside a worktree, w
       - claim: {file: shop/pricing.py, entity: calculate_price}   # via GitForge's MCP endpoint
       - release: {file: shop/pricing.py, entity: calculate_price}
       - submit: {message: Add discount, expect: REJECTED}         # expect: prefix check
+      - call: {tool: report_criteria, arguments: {...}}          # any GitForge MCP tool
       - sync: main                          # merge the target branch into this worktree
       - signal: dev-1-edited                # create a signal for other agents
       - wait: dev-1-edited                  # block until a signal exists
@@ -106,6 +107,12 @@ class ScriptedAgent:
             expected = spec.get("expect")
             if expected and not self.last_submit.startswith(str(expected)):
                 raise AssertionError(f"submit_work: expected {expected!r}, got {text!r}")
+        elif "call" in step:
+            spec = step["call"]
+            text = self.call_tool(str(spec["tool"]), dict(spec.get("arguments") or {}))
+            expected = spec.get("expect")
+            if expected and not (text or "").startswith(str(expected)):
+                raise AssertionError(f"{spec['tool']}: expected {expected!r}, got {text!r}")
         elif "sync" in step:
             self.sync(str(step["sync"]))
         elif "signal" in step:
@@ -234,7 +241,7 @@ class ScriptedAgent:
             command, cwd=self.workdir, capture_output=True, text=True, check=check
         )
 
-    def call_tool(self, tool: str, arguments: dict[str, str]) -> str | None:
+    def call_tool(self, tool: str, arguments: dict[str, Any]) -> str | None:
         """Call a GitForge MCP tool and return its text result.
 
         Returns ``None`` for a claim tool the run does not offer (``layers.claims: false``).
