@@ -2,11 +2,14 @@
 
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from gitforge.workspace.git import export_tree
 
 DEFAULT_TEST_COMMAND = ("python", "-m", "pytest", "-q")
 OUTPUT_TAIL_LINES = 60
@@ -54,6 +57,14 @@ class CommandVerifier:
             return VerificationResult(False, None, message, _ms(started))
         output = tail(result.stdout + result.stderr)
         return VerificationResult(result.returncode == 0, result.returncode, output, _ms(started))
+
+
+def verify_ref(repo: Path, ref: str, verifier: Verifier) -> VerificationResult:
+    """Run ``verifier`` on a clean copy of ``ref`` (no worktree, no history)."""
+    with tempfile.TemporaryDirectory(prefix="gitforge-verify-") as tmp:
+        tree = Path(tmp) / "tree"
+        export_tree(repo, ref, tree)
+        return verifier.verify(str(tree))
 
 
 def tail(text: str, lines: int = OUTPUT_TAIL_LINES) -> str:
