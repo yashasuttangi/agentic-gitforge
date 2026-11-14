@@ -3,7 +3,8 @@
 Commands: ``init`` (prepare a target repo), ``run`` (agents + engine), ``demo`` (scripted
 showcase), ``dashboard`` (replay runs), ``proxy`` (standalone model proxy), ``inspect``
 (entities seen per call), ``claims`` (active claims), ``clean`` (remove GitForge worktrees),
-``eval`` (evaluation: ``eval run``, ``eval list``).
+``eval`` (evaluation: ``eval run``, ``eval list``), and the forge shell: ``project``
+(register repos), ``issue`` (plan, approve, run, pr) and ``roles``.
 """
 
 import asyncio
@@ -20,9 +21,11 @@ from rich.table import Table
 from gitforge.config import ConfigError, PerceptionSettings, ProxySettings, load_run_config
 from gitforge.dashboard.server import DEFAULT_DASHBOARD_PORT, serve_alongside
 from gitforge.eval.cli import eval_app
+from gitforge.issues.cli import issue_app
 from gitforge.perception.index import FingerprintIndex
 from gitforge.perception.matcher import LineMatcher
 from gitforge.perception.replay import CallContext, context_sets
+from gitforge.projects.cli import project_app
 from gitforge.proxy.calllog import read_calls
 from gitforge.serving import GRACEFUL_SHUTDOWN_S, cancel_on_sigterm
 from gitforge.store.db import default_db_path
@@ -32,6 +35,8 @@ if TYPE_CHECKING:
 
 app = typer.Typer(help="GitForge: track what each AI agent sees and changes.", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
+app.add_typer(project_app, name="project")
+app.add_typer(issue_app, name="issue")
 console = Console()
 
 _proxy_defaults = ProxySettings()
@@ -332,3 +337,21 @@ def clean(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command()
+def roles(
+    repo: Annotated[Path, typer.Option(help="Project repo (adds its custom roles).")] = Path("."),
+) -> None:
+    """List agent roles: built-in ones and the project's (.gitforge/roles/*.yaml)."""
+    from gitforge.agents.roles import load_roles
+
+    try:
+        found = load_roles(repo.resolve())
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    table = Table("Role", "Tools", "Launcher", "Description")
+    for role in found.values():
+        launcher = role.preset or (role.script and f"script {role.script.name}") or "command"
+        table.add_row(role.name, ", ".join(role.tools) or "-", str(launcher), role.description)
+    console.print(table)
