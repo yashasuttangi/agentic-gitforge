@@ -82,6 +82,7 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | Merge + claims | Weave CLI 0.7.1 (Homebrew; MIT OR Apache-2.0) | Pinned; wrapped behind `Coordinator` / `MergeEngine`. Agents claim through GitForge's MCP endpoint, not `weave-mcp` directly |
 | Store | SQLite (`sqlite3`) | One file per project, append-only migrations |
 | Agents | Claude Code first (`claude -p`), any CLI via a command template | Must support a custom API base URL (`ANTHROPIC_BASE_URL`) and MCP |
+| GitHub | `gh` CLI | Issues in, pull requests out; `gh` handles authentication |
 | UI verification | Playwright (Python), scikit-image | Phase 8 (Playwright already records the README GIF) |
 | Dashboard | FastAPI WebSocket (`websockets`) + TypeScript, Cytoscape.js, esbuild | Graph of agents ↔ entities; built bundle committed ([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)) |
 | Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
@@ -100,7 +101,7 @@ gitforge/
 ├── README.md                   # user-facing quick start
 ├── pyproject.toml
 ├── src/gitforge/
-│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean / eval
+│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean / eval / roles
 │   ├── config.py               # settings + YAML run file (agents, proxy, perception, merge, layers)
 │   ├── forge.py                # wires all layers together for one `gitforge run`
 │   ├── serving.py              # embedded uvicorn servers; Ctrl+C / SIGTERM stop runs cleanly
@@ -158,7 +159,7 @@ gitforge/
 │   │   ├── runner.py           # launch agents with proxy env + worktree
 │   │   ├── presets.py          # built-in launchers (Claude Code)
 │   │   ├── scripted.py         # scripted fake agent for tests and demos
-│   │   └── roles/              # (later) built-in role configs (YAML)
+│   │   └── roles/              # role loader + built-in roles (dev, qa, resolver, planner YAML)
 │   ├── dashboard/
 │   │   ├── server.py           # runs API + WebSocket stream of the event log
 │   │   └── static/             # index.html, style.css, app.js (built from ui/dashboard)
@@ -166,6 +167,19 @@ gitforge/
 │   │   ├── setup.py            # `gitforge demo` workspace: git repo + filled-in run file
 │   │   ├── scenario/           # paced three-agent showcase (run file + agent scripts)
 │   │   └── sample_repo/        # small Python shop used by the demo, the tests and the eval
+│   ├── projects/
+│   │   ├── registry.py         # ~/.gitforge/projects.yaml, cloning, per-project settings (project.yaml)
+│   │   └── cli.py              # `gitforge project add / list / remove`
+│   ├── issues/
+│   │   ├── models.py           # Issue, Plan (criteria + tasks, approval hash)
+│   │   ├── store.py            # .gitforge/issues/<id>/: issue.md, plan.yaml, evidence, pr.md
+│   │   ├── github.py           # gh CLI: read issues, create pull requests
+│   │   ├── tools.py            # MCP tools: submit_plan (planner), report_criteria (qa)
+│   │   ├── planning.py         # planner run -> draft plan
+│   │   ├── runs.py             # approved plan -> dev agents -> QA -> tests on the issue branch
+│   │   ├── evidence.py         # evidence report (also the PR body)
+│   │   ├── pr.py               # push + gh pr create (only with --open)
+│   │   └── cli.py              # `gitforge issue new / pull / list / show / plan / approve / run / pr`
 │   └── eval/                   # `gitforge eval`: phase 6 evaluation
 │       ├── configs.py          # the four layer configurations
 │       ├── scenarios.py        # scenario.yaml -> run config per configuration
@@ -240,13 +254,12 @@ merges(id, run_id, agent_id, branch, head_commit, message, status, reason, merge
        conflict_entities, resolved_by_resolver, test_passed, details, ts, finished_ts)
 engine_errors(id, run_id, source, message, ts)
 events(id, run_id, type, ts, payload)          -- every event as JSON; the dashboard streams it
+tasks(run_id, issue_id, task_id, agent_id, role, intent_text, status, ts)        -- phase 7
+criteria_results(run_id, issue_id, criterion_id, agent_id, verdict, evidence, ts)
 ```
 
-Planned:
-
-```
-tasks(id, issue_id, agent_id, intent_text, status)                -- phase 7
-```
+Issues, plans and evidence are files in `<repo>/.gitforge/issues/<id>/`, so a human can read
+and edit them; the database records what each run did with them.
 
 The fingerprint index (`entities`, `line_index` in the original sketch) stays in memory: it is
 rebuilt from worktrees in milliseconds and would otherwise need invalidation on every edit.
@@ -373,10 +386,16 @@ still need the spending cap.
 **Checkpoint post:** results with real numbers.
 
 ### Phase 7 — Forge shell (weeks 13–16)
-- [ ] Projects from a GitHub repo URL
-- [ ] Issues → acceptance criteria (human-approved) → tasks
-- [ ] Built-in roles (dev, QA, resolver) + custom roles from YAML
-- [ ] Open a PR with an evidence report
+- [x] Projects from a GitHub repo URL (`gitforge project add`, cloned into `~/.gitforge/projects/`)
+- [x] Issues → acceptance criteria (human-approved) → tasks (GitHub via `gh` or local; planner agent drafts, `gitforge issue approve`)
+- [x] Built-in roles (dev, QA, resolver, planner) + custom roles from YAML (`.gitforge/roles/`)
+- [x] Open a PR with an evidence report (`gitforge issue pr --open`; dry run by default)
+
+**Status:** built ([ADR 0012](docs/decisions/0012-forge-shell.md)). Tested end to end
+(`tests/e2e/test_issue_flow.py`): GitHub issue, planner draft, approval (withdrawn by edits),
+two dev agents in parallel on `gitforge/issue/<id>`, QA verdicts, evidence and the pull
+request. The test uses scripted agents, a fake model and a fake `gh`; real Claude Code and
+real GitHub are still to be tried.
 
 ### Phase 8 — UI verification (weeks 17–18)
 - [ ] QA agent launches the app, takes before/after screenshots with Playwright

@@ -76,6 +76,26 @@ told. How often real models do is not measured yet.
 uv sync --extra eval && uv run gitforge eval run   # about 10 minutes; writes eval/results/
 ```
 
+## Work from issues
+
+The forge shell takes a GitHub issue to a verified pull request. Nothing runs until you have
+approved the acceptance criteria, and nothing is published without `--open`.
+
+```bash
+uv run gitforge project add https://github.com/you/shop   # clones into ~/.gitforge/projects/shop
+uv run gitforge issue pull 12 -p shop       # GitHub issue #12 (via the gh CLI), or: issue new "..."
+uv run gitforge issue plan gh-12 -p shop    # planner agent drafts criteria + tasks into plan.yaml
+uv run gitforge issue approve gh-12 -p shop # after reviewing/editing .gitforge/issues/gh-12/plan.yaml
+uv run gitforge issue run gh-12 -p shop     # one dev agent per task, then QA, tests, evidence.md
+uv run gitforge issue pr gh-12 -p shop --open   # push gitforge/issue/gh-12, open the PR
+```
+
+Agents work in roles: `dev`, `qa`, `resolver` and `planner` are built in (`gitforge roles`).
+Add or override roles with `.gitforge/roles/<name>.yaml` in the project. The pull request
+body is the evidence report: who approved the criteria, each criterion's QA verdict and
+evidence, what each agent merged, and the final test run. See
+[ADR 0012](docs/decisions/0012-forge-shell.md).
+
 ## Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
