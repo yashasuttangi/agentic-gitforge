@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 eval = ["matplotlib>=3.8"]  # plots for `gitforge eval run`
+ui = ["playwright>=1.45", "scikit-image>=0.24", "pillow>=10"]  # screenshots and visual diffs
 
 [project.scripts]
 gitforge = "gitforge.cli:app"
@@ -59,7 +60,7 @@ files = ["src", "tests"]
 exclude = ["tests/fixtures/", "src/gitforge/demo/sample_repo/"]
 
 [[tool.mypy.overrides]]
-module = ["tree_sitter_python", "matplotlib", "matplotlib.*"]  # matplotlib: optional extra
+module = ["tree_sitter_python", "matplotlib", "matplotlib.*", "skimage", "skimage.*"]  # optional extras
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
