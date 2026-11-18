@@ -11,6 +11,7 @@ import yaml
 
 from gitforge.config import STATE_DIR, AgentConfig, ConfigError, RunConfig, parse_run_config
 from gitforge.intent.weave import setup_repo, weave_version
+from gitforge.verify.screenshots import UiSettings
 from gitforge.workspace.git import Git, GitError
 from gitforge.workspace.worktrees import exclude_state_dir
 
@@ -26,7 +27,8 @@ _GITHUB_URL = re.compile(
 _SETTINGS_TEMPLATE = """\
 # GitForge settings for this project, used by `gitforge issue plan` and `gitforge issue run`.
 # Same keys as a run file (see gitforge/config.py), without `agents`: an issue's plan
-# supplies them. `github` names the repo for issues and pull requests.
+# supplies them. `github` names the repo for issues and pull requests. To compare the app's
+# pages before and after an issue's work, add a `ui:` section (gitforge/verify/screenshots.py).
 {github}target_branch: {branch}
 coordinator: {coordinator}
 proxy:
@@ -165,6 +167,7 @@ def write_default_settings(project: Project) -> Path:
 class ProjectSettings:
     run: RunConfig  # every run-file setting, with no agents yet
     github: str | None  # owner/repo
+    ui: UiSettings | None = None  # how to start the app for screenshots (phase 8)
 
     def run_config(self, agents: Sequence[AgentConfig], **changes: Any) -> RunConfig:
         return replace(self.run, agents=tuple(agents), **changes)
@@ -181,10 +184,16 @@ def load_settings(repo: Path) -> ProjectSettings:
             raise ConfigError(f"{path}: expected a mapping")
         data = loaded
     github = data.pop("github", None)
+    ui_data = data.pop("ui", None)
+    ui = None
+    if ui_data is not None:
+        if not isinstance(ui_data, dict):
+            raise ConfigError(f"{path}: ui must be a mapping")
+        ui = UiSettings.from_dict(ui_data)
     if "agents" in data:
         raise ConfigError(f"{path}: agents come from issue plans, not project settings")
     run = parse_run_config({**data, "repo": str(repo)}, base_dir=path.parent, require_agents=False)
     if github is None:
         code, url = Git(repo).try_run("remote", "get-url", "origin")
         github = github_slug(url.strip()) if code == 0 else None
-    return ProjectSettings(run, str(github) if github else None)
+    return ProjectSettings(run, str(github) if github else None, ui)
