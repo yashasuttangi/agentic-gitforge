@@ -59,3 +59,29 @@ def test_problems_are_listed() -> None:
     e = evidence({"AC1": Verdict("fail", "broke", "qa")}, tests=failing)
     assert e.problems == ["AC1 is fail", "AC2 is not verified", "tests fail on gitforge/issue/gh-4"]
     assert "⚠️ Needs attention" in to_markdown(e)
+
+
+def test_screenshots_section_and_pr_image_urls() -> None:
+    from gitforge.verify.screenshots import Screenshot
+
+    shot = Screenshot("/cart", "cart-before.png", "cart-after.png", "cart-diff.png", 0.97, 0.031,
+                      False, True)  # fmt: skip
+    verdicts = {"AC1": Verdict("pass", "x", "qa"), "AC2": Verdict("pass", "y", "qa")}
+    e = collect(
+        ISSUE, PLAN, DEV, [], verdicts,
+        branch="b", target_branch="main", base_commit="a" * 40, head_commit="c" * 40,
+        tests=PASSED, test_command=["pytest"], runs=["r"], screenshots=[shot],
+    )  # fmt: skip
+    local = to_markdown(e)
+    assert "### Screenshots" in local and "SSIM 0.970<br>3.1% changed<br>reviewed by QA" in local
+    assert "![/cart diff](screenshots/cart-diff.png)" in local
+    remote = to_markdown(e, image_url=lambda name: f"https://img/{name}")
+    assert "![/cart before](https://img/cart-before.png)" in remote
+
+    failed = collect(
+        ISSUE, PLAN, DEV, [], {"AC1": Verdict("pass", "x"), "AC2": Verdict("pass", "y")},
+        branch="b", target_branch="main", base_commit="a" * 40, head_commit="c" * 40,
+        tests=PASSED, test_command=["pytest"], runs=["r"], ui_error="the app exited with code 1",
+    )  # fmt: skip
+    assert failed.problems == ["screenshots failed"]
+    assert "Screenshots failed: the app exited with code 1" in to_markdown(failed)

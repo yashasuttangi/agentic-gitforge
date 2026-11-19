@@ -5,7 +5,7 @@ of the pull request.
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,7 +24,10 @@ from gitforge.events.models import (
     StalenessKind,
 )
 from gitforge.issues.models import Issue, Plan
+from gitforge.verify.screenshots import Screenshot
 from gitforge.verify.tests import VerificationResult
+
+SCREENSHOTS_DIR = "screenshots"
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,8 @@ class Evidence:
     tokens: int
     runs: list[str]
     problems: list[str] = field(default_factory=list)
+    screenshots: list[Screenshot] = field(default_factory=list)
+    ui_error: str = ""  # why screenshots could not be taken
 
     @property
     def ready(self) -> bool:
@@ -81,6 +86,8 @@ def collect(
     tests: VerificationResult,
     test_command: list[str],
     runs: list[str],
+    screenshots: list[Screenshot] | None = None,
+    ui_error: str = "",
 ) -> Evidence:
     dev, qa = list(dev_events), list(qa_events)
     exits = {e.agent_id: e.returncode for e in dev if isinstance(e, AgentExited)}
@@ -126,6 +133,8 @@ def collect(
         problems.append(f"tests fail on {branch}")
     if head_commit == base_commit:
         problems.append(f"{branch} has no new commits")
+    if ui_error:
+        problems.append("screenshots failed")
     return Evidence(
         issue,
         plan,
@@ -142,6 +151,8 @@ def collect(
         sum(e.input_tokens + e.output_tokens for e in calls),
         runs,
         problems,
+        list(screenshots or []),
+        ui_error,
     )
 
 
@@ -168,7 +179,10 @@ def to_json(evidence: Evidence) -> dict[str, Any]:
     return data
 
 
-def to_markdown(e: Evidence) -> str:
+def to_markdown(e: Evidence, image_url: Callable[[str], str] | None = None) -> str:
+    """The report. ``image_url`` maps a screenshot file name to the URL a pull request shows
+    (default: the file next to the report)."""
+    image_url = image_url or (lambda name: f"{SCREENSHOTS_DIR}/{name}")
     source = f"[{e.issue.id}]({e.issue.url})" if e.issue.url else e.issue.id
     status = "✅ Ready for review" if e.ready else "⚠️ Needs attention: " + "; ".join(e.problems)
     lines = [
@@ -218,6 +232,7 @@ def to_markdown(e: Evidence) -> str:
         "",
         "</details>",
         "",
+        *_screenshot_lines(e, image_url),
         "### Coordination",
         "",
         ", ".join(f"{name}: {count}" for name, count in e.coordination.items()) + ".",
@@ -229,6 +244,34 @@ def to_markdown(e: Evidence) -> str:
     if e.issue.source == "github" and e.issue.number is not None:
         lines += ["", f"Closes #{e.issue.number}."]
     return "\n".join(lines) + "\n"
+
+
+def _screenshot_lines(e: Evidence, image_url: Callable[[str], str]) -> list[str]:
+    if not e.screenshots and not e.ui_error:
+        return []
+    lines = ["### Screenshots", ""]
+    if e.ui_error:
+        lines += [f"Screenshots failed: {_cell(e.ui_error)}", ""]
+    if e.screenshots:
+        lines += [
+            f"Before (`{e.base_commit[:10]}`) and after (`{e.head_commit[:10]}`); the diff marks "
+            "changed areas in red. SSIM 1.000 means identical.",
+            "",
+            "| Page | Before | After | Diff |",
+            "| --- | --- | --- | --- |",
+        ]
+        for shot in e.screenshots:
+            reviewed = "reviewed by QA" if shot.reviewed else "not reviewed by QA"
+            page = (
+                f"`{shot.page}`<br>SSIM {shot.ssim:.3f}<br>{shot.changed:.1%} changed<br>{reviewed}"
+            )
+            images = " | ".join(
+                f"![{shot.page} {label}]({image_url(name)})"
+                for label, name in zip(("before", "after", "diff"), shot.files, strict=True)
+            )
+            lines.append(f"| {page} | {images} |")
+        lines.append("")
+    return lines
 
 
 def _cell(text: str) -> str:
