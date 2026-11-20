@@ -1,11 +1,15 @@
-"""MCP tools for issue work: ``submit_plan`` (planner) and ``report_criteria`` (QA)."""
+"""MCP tools for issue work: ``submit_plan`` (planner), ``report_criteria`` and
+``capture_screenshots`` (QA)."""
 
+import shutil
 from collections.abc import Callable, Collection
+from pathlib import Path
 from typing import Any
 
 from gitforge.issues.models import Criterion, Issue, Plan, PlanError, PlannedTask
 from gitforge.mcp.server import Tool, ToolError
-from gitforge.mcp.tools import CRITERIA_TOOL, PLAN_TOOL
+from gitforge.mcp.tools import CRITERIA_TOOL, PLAN_TOOL, SCREENSHOT_TOOL
+from gitforge.verify.screenshots import AppError, ScreenshotService
 
 VERDICTS = ("pass", "fail")
 
@@ -116,6 +120,61 @@ def report_criteria_tool(plan: Plan, record: VerdictSink) -> Tool:
         },
         handle,
     )
+
+
+SCREENSHOT_DIR = "gitforge-screenshots"
+"""Where the QA agent finds the images, inside its own workspace (so it can read them)."""
+
+
+def capture_screenshots_tool(service: ScreenshotService, workdir: Callable[[str], Path]) -> Tool:
+    def handle(agent_id: str, args: dict[str, Any]) -> str:
+        pages = [str(p) for p in args.get("pages") or ()] or None
+        try:
+            shots = service.capture(pages, reviewed=True)
+        except AppError as exc:
+            raise ToolError(f"Could not capture screenshots: {exc}") from exc
+        target = workdir(agent_id) / SCREENSHOT_DIR
+        target.mkdir(exist_ok=True)
+        lines = [
+            f"Captured {len(shots)} page(s) before ({service.before_ref[:10]}) and after "
+            f"({service.after_ref[:10]}) the issue's work. Look at the images (paths relative "
+            "to your workspace); the diff image marks changed areas in red."
+        ]
+        for shot in shots:
+            for name in shot.files:
+                shutil.copy2(service.out_dir / name, target / name)
+            size = " Page size changed." if shot.size_changed else ""
+            lines.append(
+                f"- {shot.page}: SSIM {shot.ssim:.3f}, {shot.changed:.1%} of pixels changed.{size} "
+                f"Before: {SCREENSHOT_DIR}/{shot.before}, after: {SCREENSHOT_DIR}/{shot.after}, "
+                f"diff: {SCREENSHOT_DIR}/{shot.diff}"
+            )
+        return "\n".join(lines)
+
+    pages = ", ".join(service.ui.pages)
+    return Tool(
+        SCREENSHOT_TOOL,
+        "Start the app before and after this issue's work, screenshot the same pages in both, "
+        f"and diff them. Without pages, captures the default pages ({pages}).",
+        {
+            "type": "object",
+            "properties": {
+                "pages": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Paths to capture, e.g. ['/', '/cart?id=3'].",
+                }
+            },
+        },
+        handle,
+    )
+
+
+UI_PROMPT = (
+    " The project has a user interface: call capture_screenshots to compare its pages before "
+    "and after the work (add pages if the criteria need others), and look at the images "
+    "before judging criteria about what users see."
+)
 
 
 def _criterion_id(value: Any) -> str:

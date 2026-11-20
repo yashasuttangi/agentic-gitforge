@@ -3,10 +3,13 @@
 1. The issue branch (``gitforge/issue/<id>``) is created from the target branch.
 2. One agent per task works in parallel. The run's target is the issue branch, so every merge
    goes through the merge queue (tests, resolver) onto it.
-3. A QA agent checks the merged result and reports a verdict per criterion.
+3. A QA agent checks the merged result and reports a verdict per criterion. When the project
+   has a UI, it compares before/after screenshots (``capture_screenshots``); the default pages
+   are captured for the evidence either way.
 4. The tests run on the branch tip, and the evidence report is written.
 """
 
+import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -16,8 +19,9 @@ from gitforge.forge import Forge, RunSummary, new_run_id
 from gitforge.issues.evidence import Evidence, Verdict, collect, write_evidence
 from gitforge.issues.planning import ForgeRunner
 from gitforge.issues.store import IssueStore
-from gitforge.issues.tools import report_criteria_tool
-from gitforge.projects.registry import load_settings
+from gitforge.issues.tools import UI_PROMPT, capture_screenshots_tool, report_criteria_tool
+from gitforge.projects.registry import ProjectSettings, load_settings
+from gitforge.verify.screenshots import AppError, ScreenshotService
 from gitforge.verify.tests import CommandVerifier, verify_ref
 from gitforge.workspace.git import Git
 
@@ -73,9 +77,11 @@ def run_issue(repo: Path, issue_id: str, run: ForgeRunner = Forge.run) -> IssueR
         )
     dev_summary = run(dev)
 
-    # 3. QA on the merged result
+    # 3. QA on the merged result (with before/after screenshots when the project has a UI)
     verdicts: dict[str, Verdict] = {}
-    qa_agent = roles["qa"].agent(QA_ID, roles["qa"].render(**values))
+    screenshots = _screenshot_service(repo, settings, target, issue.branch, store.dir(issue.id))
+    ui_text = UI_PROMPT if screenshots is not None else ""
+    qa_agent = roles["qa"].agent(QA_ID, roles["qa"].render(**values, ui=ui_text))
     qa_config = settings.run_config(
         [qa_agent], target_branch=issue.branch, merge=replace(settings.run.merge, resolver=None)
     )
@@ -94,7 +100,14 @@ def run_issue(repo: Path, issue_id: str, run: ForgeRunner = Forge.run) -> IssueR
         )
 
     qa.add_tools([report_criteria_tool(plan, record)])
-    qa_summary = run(qa)
+    if screenshots is not None:
+        qa.add_tools([capture_screenshots_tool(screenshots, qa.agent_workdir)])
+    try:
+        qa_summary = run(qa)
+        ui_error = _ensure_screenshots(screenshots)
+    finally:
+        if screenshots is not None:
+            screenshots.close()
 
     # 4. tests on the branch tip, evidence
     merge = settings.run.merge
@@ -114,6 +127,38 @@ def run_issue(repo: Path, issue_id: str, run: ForgeRunner = Forge.run) -> IssueR
         tests=tests,
         test_command=list(merge.verify_command),
         runs=[dev.run_id, qa.run_id],
+        screenshots=list(screenshots.shots.values()) if screenshots is not None else [],
+        ui_error=ui_error,
     )
     path = write_evidence(evidence, store.dir(issue.id))
     return IssueRun(evidence, path, dev_summary, qa_summary)
+
+
+SCREENSHOTS_DIR = "screenshots"
+
+
+def _screenshot_service(
+    repo: Path, settings: ProjectSettings, target: str, branch: str, issue_dir: Path
+) -> ScreenshotService | None:
+    """Compares the app where the issue started (merge base) with the branch tip."""
+    if settings.ui is None:
+        return None
+    out = issue_dir / SCREENSHOTS_DIR
+    shutil.rmtree(out, ignore_errors=True)  # screenshots of an earlier run are stale
+    git = Git(repo)
+    before = git.run("merge-base", target, branch)
+    return ScreenshotService(repo, settings.ui, before, git.rev_parse(branch), out)
+
+
+def _ensure_screenshots(service: ScreenshotService | None) -> str:
+    """Capture the default pages if QA did not, so the evidence always shows them."""
+    if service is None:
+        return ""
+    missing = [p for p in service.ui.pages if p not in service.shots]
+    if not missing:
+        return ""
+    try:
+        service.capture(missing, reviewed=False)
+    except AppError as exc:
+        return str(exc)
+    return ""

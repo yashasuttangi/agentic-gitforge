@@ -12,6 +12,7 @@ CLAIM_TOOLS = ("claim_entity", "release_entity", "list_claims")
 SUBMIT_TOOL = "submit_work"
 PLAN_TOOL = "submit_plan"
 CRITERIA_TOOL = "report_criteria"
+SCREENSHOT_TOOL = "capture_screenshots"
 TOOL_NAMES = (*CLAIM_TOOLS, SUBMIT_TOOL)  # offered to every run's agents (by role)
 
 INSTRUCTIONS = (

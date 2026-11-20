@@ -16,7 +16,9 @@ def test_built_in_roles() -> None:
     roles = load_roles()
     assert set(roles) == {"dev", "qa", "resolver", "planner"}
     assert roles["dev"].tools == (*CLAIM_TOOLS, SUBMIT_TOOL)
-    assert roles["qa"].tools == ("report_criteria",) and roles["planner"].tools == ("submit_plan",)
+    assert roles["qa"].tools == ("report_criteria", "capture_screenshots") and roles[
+        "planner"
+    ].tools == ("submit_plan",)
     assert roles["resolver"].tools == ()
     assert all(r.preset == "claude-code" and r.instructions for r in roles.values())
 
@@ -65,6 +67,8 @@ def test_role_agent_and_launcher_override(tmp_path: Path) -> None:
 def test_apply_role_fills_tools_and_instructions() -> None:
     roles = load_roles()
     qa = apply_role(AgentConfig(id="q", task="t", role="qa", preset="claude-code"), roles)
-    assert qa.tools == ("report_criteria",) and "QA reviewer" in qa.instructions
+    assert (
+        qa.tools == ("report_criteria", "capture_screenshots") and "QA reviewer" in qa.instructions
+    )
     with pytest.raises(ConfigError, match="unknown role"):
         apply_role(AgentConfig(id="q", task="t", role="boss", preset="claude-code"), roles)

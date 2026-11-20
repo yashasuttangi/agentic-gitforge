@@ -217,6 +217,10 @@ class Forge:
         )
         self.mcp = self._build_mcp(submit=self.submit_work)
 
+    def agent_workdir(self, agent_id: str) -> Path:
+        """The worktree of a running agent."""
+        return self.agent_worktrees[agent_id].path
+
     def add_tools(self, tools: Sequence[Tool]) -> None:
         """Offer more MCP tools (call before the run starts)."""
         self.extra_tools.extend(tools)

@@ -1,4 +1,4 @@
-"""UI settings and starting the app (no browser needed here)."""
+"""UI settings, starting the app, and the screenshot tool (no browser needed here)."""
 
 import sys
 from pathlib import Path
@@ -8,8 +8,12 @@ import httpx
 import pytest
 
 from gitforge.config import ConfigError
+from gitforge.issues.tools import capture_screenshots_tool
+from gitforge.mcp.server import ToolError
 from gitforge.verify.screenshots import (
     AppError,
+    Screenshot,
+    ScreenshotService,
     UiSettings,
     page_slug,
     running_app,
@@ -71,3 +75,31 @@ def test_app_that_exits_or_never_answers(tmp_path: Path) -> None:
         running_app(missing, tmp_path, tmp_path / "c.log"),
     ):
         pass
+
+
+class FakeService(ScreenshotService):
+    def capture(self, pages=None, reviewed=False):  # type: ignore[no-untyped-def]
+        if pages == ["/broken"]:
+            raise AppError("the app exited with code 1")
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        for suffix in ("before", "after", "diff"):
+            (self.out_dir / f"index-{suffix}.png").write_bytes(b"png")
+        shot = Screenshot("/", "index-before.png", "index-after.png", "index-diff.png",
+                          0.98, 0.012, False, reviewed)  # fmt: skip
+        self.shots["/"] = shot
+        return [shot]
+
+
+def test_capture_tool_copies_images_into_the_agent_workspace(tmp_path: Path) -> None:
+    service = FakeService(tmp_path, UiSettings(start=("x",)), "a" * 40, "b" * 40, tmp_path / "out")
+    workspace = tmp_path / "qa"
+    workspace.mkdir()
+    tool = capture_screenshots_tool(service, lambda agent: workspace)
+    text = tool.handler("qa", {})
+    assert "SSIM 0.980, 1.2% of pixels changed" in text
+    assert "gitforge-screenshots/index-diff.png" in text
+    assert sorted(p.name for p in (workspace / "gitforge-screenshots").iterdir()) == [
+        "index-after.png", "index-before.png", "index-diff.png",
+    ]  # fmt: skip
+    with pytest.raises(ToolError, match="Could not capture"):
+        tool.handler("qa", {"pages": ["/broken"]})

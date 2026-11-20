@@ -13,7 +13,8 @@ module. A project adds or overrides roles with ``<repo>/.gitforge/roles/<name>.y
       {task_title}: {task_intent} ({issue_id})
 
 Prompt placeholders: ``{issue_id}``, ``{issue_title}``, ``{issue_body}``, ``{criteria}``,
-``{task_title}``, ``{task_intent}``.
+``{task_title}``, ``{task_intent}``, and ``{ui}`` (how to get screenshots, when the project has
+a UI; empty otherwise).
 """
 
 import string
@@ -29,7 +30,7 @@ from gitforge.config import STATE_DIR, AgentConfig, ConfigError
 
 ROLES_DIR = "roles"
 PLACEHOLDERS = frozenset(
-    {"issue_id", "issue_title", "issue_body", "criteria", "task_title", "task_intent"}
+    {"issue_id", "issue_title", "issue_body", "criteria", "task_title", "task_intent", "ui"}
 )
 _KEYS = {"name", "description", "tools", "instructions", "prompt", "preset", "command",
          "script", "model", "env"}  # fmt: skip
