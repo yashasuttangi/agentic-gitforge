@@ -80,3 +80,22 @@ def commit_all(cwd: Path, message: str) -> str:
     git(cwd, "add", "-A")
     git(cwd, "commit", "-qm", message)
     return git(cwd, "rev-parse", "HEAD")
+
+
+def _browser_installed() -> bool:
+    """Playwright and its Chromium are available (screenshots, phase 8)."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    try:
+        with sync_playwright() as playwright:
+            return Path(playwright.chromium.executable_path).exists()
+    except Exception:
+        return False
+
+
+requires_browser = pytest.mark.skipif(
+    not _browser_installed(),
+    reason="needs Playwright's Chromium (uv run playwright install chromium)",
+)

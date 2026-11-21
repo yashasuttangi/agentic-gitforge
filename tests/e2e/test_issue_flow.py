@@ -2,7 +2,6 @@
 -> QA verdicts -> evidence -> pull request. Scripted agents, fake model, fake ``gh``."""
 
 import json
-import sys
 import textwrap
 from pathlib import Path
 
@@ -11,11 +10,11 @@ import yaml
 from typer.testing import CliRunner
 
 from gitforge.cli import app
-from gitforge.issues.github import GH_ENV
 from gitforge.issues.models import Plan
 from gitforge.issues.store import IssueStore
 from gitforge.store.db import Database, default_db_path
-from tests.conftest import TEST_COMMAND, git
+from tests.conftest import git
+from tests.e2e.forge_project import PR_URL, gh_calls, invoke, make_project, script_path
 
 ISSUE = {
     "number": 12,
@@ -25,7 +24,6 @@ ISSUE = {
     "labels": [{"name": "enhancement"}],
     "state": "OPEN",
 }
-PR_URL = "https://github.com/acme/shop/pull/7"
 
 PLANNER = {
     "steps": [
@@ -70,60 +68,12 @@ QA = {"steps": [
 
 @pytest.fixture
 def project(git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The sample shop with a bare ``origin``, scripted roles and a fake ``gh``."""
-    origin = tmp_path / "origin.git"
-    git(tmp_path, "init", "-q", "--bare", str(origin))
-    git(git_repo, "remote", "add", "origin", str(origin))
-    state = git_repo / ".gitforge"
-    (state / "roles").mkdir(parents=True)
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    for name, script in {"planner": PLANNER, "dev-1": DEV_1, "dev-2": DEV_2, "qa": QA}.items():
-        (scripts / f"{name}.yaml").write_text(yaml.safe_dump(script, sort_keys=False))
-    for role in ("planner", "qa"):
-        tools = ["submit_plan"] if role == "planner" else ["report_criteria"]
-        (state / "roles" / f"{role}.yaml").write_text(yaml.safe_dump(
-            {"name": role, "tools": tools, "script": str(scripts / f"{role}.yaml")}))  # fmt: skip
-    (state / "project.yaml").write_text(yaml.safe_dump({
-        "github": "acme/shop", "coordinator": "memory", "proxy": {"upstream": "fake", "port": 0},
-        "merge": {"engine": "git", "verify": list(TEST_COMMAND)},
-    }))  # fmt: skip
-
-    gh_log = tmp_path / "gh.log"
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir()
-    gh.write_text(f"""#!{sys.executable}
-import json, sys
-args = sys.argv[1:]
-with open({str(gh_log)!r}, "a") as log:
-    log.write(json.dumps(args) + "\\n")
-if args[:2] == ["issue", "view"]:
-    print(json.dumps({ISSUE!r}))
-elif args[:2] == ["pr", "create"]:
-    print("Creating pull request...")
-    print({PR_URL!r})
-else:
-    sys.exit("unexpected gh call")
-""")
-    gh.chmod(0o755)
-    monkeypatch.setenv(GH_ENV, str(gh))
-    return git_repo
+    scripts = {"planner": PLANNER, "dev-1": DEV_1, "dev-2": DEV_2, "qa": QA}
+    roles = {"planner": ["submit_plan"], "qa": ["report_criteria"]}
+    return make_project(git_repo, tmp_path, monkeypatch, scripts, roles, ISSUE)
 
 
-def invoke(*args: str) -> str:
-    result = CliRunner().invoke(app, list(args))
-    assert result.exit_code == 0, result.output
-    return result.output
-
-
-def test_issue_to_pull_request(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import gitforge.eval.runner as eval_runner
-
-    port = str(eval_runner.free_port())
-    settings = project / ".gitforge/project.yaml"
-    settings.write_text(settings.read_text().replace("port: 0", f"port: {port}"))
+def test_issue_to_pull_request(project: Path, tmp_path: Path) -> None:
     repo = ["--repo", str(project)]
     store = IssueStore(project)
 
@@ -143,7 +93,7 @@ def test_issue_to_pull_request(
     # The human then points each task at its (scripted) agent: that edit withdraws approval.
     data = yaml.safe_load(store.plan_path("gh-12").read_text())
     for task, script in zip(data["tasks"], ("dev-1", "dev-2"), strict=True):
-        task["agent"] = {"script": str(tmp_path / "scripts" / f"{script}.yaml")}
+        task["agent"] = {"script": script_path(tmp_path, script)}
     store.plan_path("gh-12").write_text(yaml.safe_dump(data, sort_keys=False))
     assert not Plan.from_text(store.plan_path("gh-12").read_text()).approved
     changed = CliRunner().invoke(app, ["issue", "run", "gh-12", "--no-dashboard", *repo])
@@ -176,7 +126,7 @@ def test_issue_to_pull_request(
     assert PR_URL in invoke("issue", "pr", "gh-12", "--open", *repo)
     assert store.get("gh-12").pr_url == PR_URL
     assert git(tmp_path / "origin.git", "rev-parse", branch) == git(project, "rev-parse", branch)
-    calls = [json.loads(line) for line in (tmp_path / "gh.log").read_text().splitlines()]
+    calls = gh_calls(tmp_path)
     assert calls[-1][:2] == ["pr", "create"] and "--head" in calls[-1]
     again = CliRunner().invoke(app, ["issue", "pr", "gh-12", "--open", *repo])
     assert again.exit_code == 1 and "already has a pull request" in again.output
