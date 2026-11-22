@@ -83,7 +83,7 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | Store | SQLite (`sqlite3`) | One file per project, append-only migrations |
 | Agents | Claude Code first (`claude -p`), any CLI via a command template | Must support a custom API base URL (`ANTHROPIC_BASE_URL`) and MCP |
 | GitHub | `gh` CLI | Issues in, pull requests out; `gh` handles authentication |
-| UI verification | Playwright (Python), scikit-image | Phase 8 (Playwright already records the README GIF) |
+| UI verification | Playwright (Python), scikit-image, Pillow | Optional `ui` extra; `playwright install chromium` ([ADR 0013](docs/decisions/0013-ui-verification.md)) |
 | Dashboard | FastAPI WebSocket (`websockets`) + TypeScript, Cytoscape.js, esbuild | Graph of agents ↔ entities; built bundle committed ([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)) |
 | Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
 | Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | Run files are YAML (`PyYAML`) |
@@ -153,8 +153,9 @@ gitforge/
 │   │   ├── queue.py            # one-at-a-time merge queue
 │   │   └── submit.py           # agent submissions (commit, queue, report)
 │   ├── verify/
-│   │   ├── tests.py            # run the target repo's tests
-│   │   └── screenshots.py      # (later) Playwright before/after
+│   │   ├── tests.py            # run the target repo's tests (in a worktree, or on any ref)
+│   │   ├── screenshots.py      # start the app at two commits, Playwright before/after
+│   │   └── visual.py           # SSIM diff + highlighted diff image (scikit-image)
 │   ├── agents/
 │   │   ├── runner.py           # launch agents with proxy env + worktree
 │   │   ├── presets.py          # built-in launchers (Claude Code)
@@ -174,7 +175,7 @@ gitforge/
 │   │   ├── models.py           # Issue, Plan (criteria + tasks, approval hash)
 │   │   ├── store.py            # .gitforge/issues/<id>/: issue.md, plan.yaml, evidence, pr.md
 │   │   ├── github.py           # gh CLI: read issues, create pull requests
-│   │   ├── tools.py            # MCP tools: submit_plan (planner), report_criteria (qa)
+│   │   ├── tools.py            # MCP tools: submit_plan (planner), report_criteria + capture_screenshots (qa)
 │   │   ├── planning.py         # planner run -> draft plan
 │   │   ├── runs.py             # approved plan -> dev agents -> QA -> tests on the issue branch
 │   │   ├── evidence.py         # evidence report (also the PR body)
@@ -398,9 +399,14 @@ request. The test uses scripted agents, a fake model and a fake `gh`; real Claud
 real GitHub are still to be tried.
 
 ### Phase 8 — UI verification (weeks 17–18)
-- [ ] QA agent launches the app, takes before/after screenshots with Playwright
-- [ ] Visual diff + model check against acceptance criteria
-- [ ] Screenshots attached to the PR
+- [x] QA agent launches the app, takes before/after screenshots with Playwright (`capture_screenshots`; `ui:` in project.yaml)
+- [x] Visual diff + model check against acceptance criteria (SSIM with scikit-image; the QA agent reads the images and reports verdicts)
+- [x] Screenshots attached to the PR (orphan `gitforge/evidence` branch, embedded by URL)
+
+**Status:** built ([ADR 0013](docs/decisions/0013-ui-verification.md)). Tested end to end
+(`tests/e2e/test_ui_verification.py`): a dev agent changes a page, the QA agent captures and
+diffs it, and the PR embeds the images from the evidence branch. Real Claude Code judging
+screenshots is still to be tried.
 
 ### Phase 9 — Desktop app (weeks 19–21)
 - [ ] Tauri shell around the dashboard

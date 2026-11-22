@@ -17,3 +17,4 @@ Number sequentially (`NNNN-short-title.md`). Supersede rather than rewrite old r
 | [0010](0010-dashboard-and-demo.md) | Dashboard from the event log, TypeScript UI, packaged demo |
 | [0011](0011-evaluation.md) | Evaluation with scripted collisions, layer switches and labeled prompts |
 | [0012](0012-forge-shell.md) | Forge shell: projects, issues with approved plans, roles, evidence PRs |
+| [0013](0013-ui-verification.md) | UI verification: before/after screenshots, SSIM diffs, evidence branch |

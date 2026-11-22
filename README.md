@@ -96,6 +96,20 @@ body is the evidence report: who approved the criteria, each criterion's QA verd
 evidence, what each agent merged, and the final test run. See
 [ADR 0012](docs/decisions/0012-forge-shell.md).
 
+For a project with a UI, add a `ui:` section to `.gitforge/project.yaml`:
+
+```yaml
+ui:
+  start: [npm, run, dev, --, --port, "{port}"]   # how to start the app ({port} is picked free)
+  pages: [/, /cart]                               # captured before and after the issue's work
+```
+
+The QA agent then compares before/after screenshots of those pages (and any others it
+chooses), with an SSIM diff that marks changed areas. The PR shows the before, after and
+diff images. The images live on a separate `gitforge/evidence` branch, never in your code.
+This needs `uv sync --extra ui` and `uv run playwright install chromium`. See
+[ADR 0013](docs/decisions/0013-ui-verification.md).
+
 ## Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
