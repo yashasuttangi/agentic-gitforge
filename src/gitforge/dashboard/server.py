@@ -36,37 +36,54 @@ def create_dashboard_app(db_path: Path, poll_interval_s: float = 0.25) -> FastAP
     app = FastAPI(title="GitForge dashboard")
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-    def open_db() -> Database | None:
-        return Database(db_path, readonly=True) if db_path.exists() else None
-
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/runs")
     async def list_runs() -> JSONResponse:
-        db = open_db()
-        if db is None:
-            return JSONResponse([])
-        try:
-            return JSONResponse(runs(db))
-        finally:
-            db.close()
+        return JSONResponse(recorded_runs(db_path))
 
     @app.websocket("/ws")
     async def stream(websocket: WebSocket, run: str = LATEST, after: int = 0) -> None:
-        await websocket.accept()
-        # Streams until the client goes away or the server closes the connection on shutdown.
-        with contextlib.suppress(WebSocketDisconnect):
-            cursor = after
-            while True:
-                info = await _wait_for_run(websocket, open_db, run, poll_interval_s)
-                await websocket.send_json({"type": "run", "run": info})
-                latest = run == LATEST
-                await _follow(websocket, open_db, info["id"], cursor, poll_interval_s, latest)
-                cursor = 0  # a newer run started: stream it from the beginning
+        await stream_events(websocket, db_path, run, after, poll_interval_s)
 
     return app
+
+
+def recorded_runs(db_path: Path) -> list[dict[str, str]]:
+    """Runs recorded in a project database, newest first (none if it does not exist yet)."""
+    db = _opener(db_path)()
+    if db is None:
+        return []
+    try:
+        return runs(db)
+    finally:
+        db.close()
+
+
+async def stream_events(
+    websocket: WebSocket, db_path: Path, run: str, after: int, poll_interval_s: float = 0.25
+) -> None:
+    """The ``/ws`` protocol: stream ``run`` (or the latest run) until the client goes away or
+    the server closes the connection on shutdown."""
+    open_db = _opener(db_path)
+    await websocket.accept()
+    with contextlib.suppress(WebSocketDisconnect):
+        cursor = after
+        while True:
+            info = await _wait_for_run(websocket, open_db, run, poll_interval_s)
+            await websocket.send_json({"type": "run", "run": info})
+            latest = run == LATEST
+            await _follow(websocket, open_db, info["id"], cursor, poll_interval_s, latest)
+            cursor = 0  # a newer run started: stream it from the beginning
+
+
+def _opener(db_path: Path) -> DbOpener:
+    def open_db() -> Database | None:
+        return Database(db_path, readonly=True) if db_path.exists() else None
+
+    return open_db
 
 
 async def _pause(websocket: WebSocket, seconds: float) -> None:

@@ -41,7 +41,7 @@ function setStatus(text: string, live: boolean): void {
 
 function connect(run: string, after = 0): void {
   socket?.close();
-  const url = new URL(`/ws?run=${encodeURIComponent(run)}&after=${after}`, location.href);
+  const url = new URL(`ws?run=${encodeURIComponent(run)}&after=${after}`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
   socket = ws;
@@ -73,7 +73,7 @@ function connect(run: string, after = 0): void {
 }
 
 async function loadRuns(): Promise<void> {
-  const response = await fetch("/api/runs");
+  const response = await fetch("api/runs");
   const runs = (await response.json()) as RunInfo[];
   const current = runSelect.value || "latest";
   runSelect.replaceChildren(
