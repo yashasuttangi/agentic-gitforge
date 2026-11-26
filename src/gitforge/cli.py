@@ -4,7 +4,7 @@ Commands: ``init`` (prepare a target repo), ``run`` (agents + engine), ``demo`` 
 showcase), ``dashboard`` (replay runs), ``proxy`` (standalone model proxy), ``inspect``
 (entities seen per call), ``claims`` (active claims), ``clean`` (remove GitForge worktrees),
 ``eval`` (evaluation: ``eval run``, ``eval list``), and the forge shell: ``project``
-(register repos), ``issue`` (plan, approve, run, pr) and ``roles``.
+(register repos), ``issue`` (plan, approve, run, pr), ``roles`` and ``app`` (the web/desktop UI).
 """
 
 import asyncio
@@ -18,6 +18,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from gitforge.app.cli import app_command
 from gitforge.config import ConfigError, PerceptionSettings, ProxySettings, load_run_config
 from gitforge.dashboard.server import DEFAULT_DASHBOARD_PORT, serve_alongside
 from gitforge.eval.cli import eval_app
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 
 app = typer.Typer(help="GitForge: track what each AI agent sees and changes.", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
+app.command("app")(app_command)
 app.add_typer(project_app, name="project")
 app.add_typer(issue_app, name="issue")
 console = Console()
@@ -355,3 +357,11 @@ def roles(
         launcher = role.preset or (role.script and f"script {role.script.name}") or "command"
         table.add_row(role.name, ", ".join(role.tools) or "-", str(launcher), role.description)
     console.print(table)
+
+
+@app.command("scripted-agent", hidden=True)
+def scripted_agent(script: Annotated[Path, typer.Argument()]) -> None:
+    """Run a scripted fake agent (how the frozen desktop binary launches one)."""
+    from gitforge.agents.scripted import main as scripted_main
+
+    raise typer.Exit(scripted_main([str(script)]))

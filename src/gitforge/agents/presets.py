@@ -56,6 +56,8 @@ PRESETS: dict[str, Callable[[AgentConfig, LaunchContext], list[str]]] = {
 def build_command(agent: AgentConfig, ctx: LaunchContext) -> list[str]:
     """The argv that launches ``agent``. Raises ``ConfigError`` for unknown presets."""
     if agent.script is not None:
+        if getattr(sys, "frozen", False):  # the desktop binary: no "python -m" available
+            return [sys.executable, "scripted-agent", str(agent.script)]
         return [sys.executable, "-m", "gitforge.agents.scripted", str(agent.script)]
     if agent.preset is not None:
         if agent.preset not in PRESETS:
