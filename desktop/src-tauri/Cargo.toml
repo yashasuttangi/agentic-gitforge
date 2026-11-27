@@ -1,0 +1,17 @@
+[package]
+name = "gitforge-desktop"
+version = "0.1.0"
+description = "GitForge desktop app"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.7.5", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.6", features = [] }
+tauri-plugin-shell = "2.6.0"
+
+[profile.release]
+strip = true
+lto = true

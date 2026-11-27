@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GitForge</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f6f7f9; --text: #1c2330; --muted: #6b7484; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #11151c; --text: #e3e7ee; --muted: #8f99a8; } }
+      body { margin: 0; height: 100vh; display: grid; place-items: center; background: var(--bg);
+             color: var(--text); font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      p { color: var(--muted); }
+      body[data-state="stopped"] .starting, body:not([data-state="stopped"]) .stopped { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>GitForge</h1>
+      <p class="starting">Starting the engine…</p>
+      <p class="stopped">The engine stopped. Quit and reopen GitForge; if it keeps happening, run
+        <code>gitforge app</code> in a terminal to see why.</p>
+    </main>
+  </body>
+</html>
