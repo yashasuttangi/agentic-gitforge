@@ -85,7 +85,7 @@ A forge shell (projects, issues, agent roles, desktop UI, PRs) wraps the engine.
 | GitHub | `gh` CLI | Issues in, pull requests out; `gh` handles authentication |
 | UI verification | Playwright (Python), scikit-image, Pillow | Optional `ui` extra; `playwright install chromium` ([ADR 0013](docs/decisions/0013-ui-verification.md)) |
 | Dashboard | FastAPI WebSocket (`websockets`) + TypeScript, Cytoscape.js, esbuild | Graph of agents ↔ entities; built bundle committed ([ADR 0010](docs/decisions/0010-dashboard-and-demo.md)) |
-| Desktop | Tauri, engine as a sidecar binary (PyInstaller) | Phase 9 |
+| Desktop | Tauri 2, engine as a sidecar binary (PyInstaller) | Built in phase 9 ([ADR 0014](docs/decisions/0014-desktop-app.md)); UI = the engine's own web app |
 | Tooling | `uv`, `ruff`, `mypy`, `pytest`, `hypothesis`, `typer` | Run files are YAML (`PyYAML`) |
 | Evaluation | scripted agents + fake upstream; matplotlib (optional `eval` extra) | `gitforge eval run`, $0 and reproducible ([ADR 0011](docs/decisions/0011-evaluation.md)) |
 
@@ -101,7 +101,7 @@ gitforge/
 ├── README.md                   # user-facing quick start
 ├── pyproject.toml
 ├── src/gitforge/
-│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean / eval / roles
+│   ├── cli.py                  # typer entry point: init / run / demo / dashboard / proxy / inspect / claims / clean / eval / roles / app
 │   ├── config.py               # settings + YAML run file (agents, proxy, perception, merge, layers)
 │   ├── forge.py                # wires all layers together for one `gitforge run`
 │   ├── serving.py              # embedded uvicorn servers; Ctrl+C / SIGTERM stop runs cleanly
@@ -181,6 +181,12 @@ gitforge/
 │   │   ├── evidence.py         # evidence report (also the PR body)
 │   │   ├── pr.py               # push + gh pr create (only with --open)
 │   │   └── cli.py              # `gitforge issue new / pull / list / show / plan / approve / run / pr`
+│   ├── app/
+│   │   ├── server.py           # app server: projects/issues API, jobs, per-project dashboards
+│   │   ├── jobs.py             # background jobs (one per project), cancellable engine runs
+│   │   ├── environment.py      # sidecar runtime: login-shell PATH, stop on `quit` / stdin EOF
+│   │   ├── cli.py              # `gitforge app`
+│   │   └── static/             # index.html, style.css, app.js (built from ui/app)
 │   └── eval/                   # `gitforge eval`: phase 6 evaluation
 │       ├── configs.py          # the four layer configurations
 │       ├── scenarios.py        # scenario.yaml -> run config per configuration
@@ -191,6 +197,9 @@ gitforge/
 │       ├── report.py           # results.json + results.md
 │       └── plots.py            # SVG plots (optional matplotlib extra)
 ├── ui/dashboard/               # dashboard UI sources (TypeScript), tests, esbuild config
+├── ui/app/                     # app UI sources (projects, issues, plans, evidence)
+├── desktop/                    # Tauri shell: splash page, src-tauri (Rust), icons; engine = sidecar
+├── scripts/build_sidecar.py    # PyInstaller build of the engine for the desktop app
 ├── scripts/record_demo.py      # records docs/assets/demo.gif with Playwright
 ├── eval/
 │   ├── scenarios/              # evaluation scenarios (scenario.yaml) + showcase run files
@@ -409,9 +418,14 @@ diffs it, and the PR embeds the images from the evidence branch. Real Claude Cod
 screenshots is still to be tried.
 
 ### Phase 9 — Desktop app (weeks 19–21)
-- [ ] Tauri shell around the dashboard
-- [ ] Engine bundled as a sidecar binary
-- [ ] Installers for macOS, Linux, Windows
+- [x] Tauri shell around the dashboard, plus projects, issues, plans, runs, evidence and PRs (`gitforge app`, `desktop/`)
+- [x] Engine bundled as a sidecar binary (PyInstaller, `scripts/build_sidecar.py`)
+- [x] Installers for macOS, Linux, Windows (`.github/workflows/desktop.yml`; unsigned unless signing secrets are set)
+
+**Status:** built ([ADR 0014](docs/decisions/0014-desktop-app.md), [docs/desktop.md](docs/desktop.md)).
+The macOS arm64 app was built and smoke-tested locally (the sidecar starts, the window loads
+the app, and quitting stops the engine). Linux, Windows and macOS x86_64 build in CI, which
+first runs when the repo is pushed.
 
 ---
 

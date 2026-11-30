@@ -110,6 +110,14 @@ diff images. The images live on a separate `gitforge/evidence` branch, never in 
 This needs `uv sync --extra ui` and `uv run playwright install chromium`. See
 [ADR 0013](docs/decisions/0013-ui-verification.md).
 
+## Desktop app
+
+Everything above is also in a desktop app: projects, issues, plan review and approval, runs
+with the live dashboard, evidence with screenshots, and opening the pull request (after an
+explicit confirmation). Run the same UI in a browser with `uv run gitforge app`, or build the
+desktop app (Tauri, with the engine bundled) for macOS, Linux and Windows: see
+[docs/desktop.md](docs/desktop.md).
+
 ## Run real agents
 
 Write a run file (the format is documented in [config.py](src/gitforge/config.py)):
