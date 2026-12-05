@@ -104,6 +104,52 @@ class ClaimRejected(Event):
     holders: list[str]
 
 
+@dataclass(frozen=True, kw_only=True)
+class ClaimWaiting(Event):
+    """An agent is queued for an entity another agent holds (``wait_for_release``)."""
+
+    agent_id: str
+    entity_id: str
+    holders: list[str]
+    position: int  # 1: next in line
+
+
+class WaitOutcome(StrEnum):
+    GRANTED = "granted"  # the waiter now holds the claim
+    ALREADY_HELD = "already_held"
+    TIMED_OUT = "timed_out"
+    DEADLOCK = "deadlock"  # waiting would close a cycle of agents waiting on each other
+    CANCELLED = "cancelled"  # the waiter exited, or the run is ending
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClaimWaitEnded(Event):
+    agent_id: str
+    entity_id: str
+    outcome: WaitOutcome
+    waited_ms: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClaimReleaseDeferred(Event):
+    """A holder released an entity it changed, with agents waiting for it: the claim passes
+    to the next waiter once the change has landed on the target branch."""
+
+    agent_id: str
+    entity_id: str
+    waiting: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeadlockDetected(Event):
+    """``agent_id`` asked to wait for ``entity_id``, which would close ``cycle``: each agent
+    in it waits for an entity held by the next, and the last waits for ``agent_id``."""
+
+    agent_id: str
+    entity_id: str
+    cycle: list[str]
+
+
 class StalenessKind(StrEnum):
     PREDICTED = "predicted"  # another agent has claimed the entity
     PENDING = "pending"  # another agent's worktree has a different version
