@@ -138,3 +138,39 @@ def test_conflict_resolver_scenario(git_repo: Path, tmp_path: Path) -> None:
     assert [e.resolved for e in forge.collector.of(ResolverFinished)] == [True]
     assert "reordered (dev-2)" in (git_repo / "shop/pricing.py").read_text()
     assert (forge.run_dir / "resolver.log").exists()
+
+
+def test_claim_wait_scenario(git_repo: Path, tmp_path: Path) -> None:
+    """ADR 0015, layer 1: a rejected claim is waited for, not abandoned. The claim passes to
+    the waiter only once the holder's change has landed, and the waiter builds on it."""
+    from gitforge.events.models import (
+        ClaimReleaseDeferred,
+        ClaimWaitEnded,
+        MergeAccepted,
+        WaitOutcome,
+    )
+
+    run_file = prepare_scenario("claim-wait", git_repo, tmp_path)
+    forge = Forge(load_run_config(run_file), run_id="e2e")
+    summary = forge.run()
+    logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2")}
+    assert summary.agent_returncodes == {"dev-1": 0, "dev-2": 0}, logs
+    assert (summary.merges_accepted, summary.merges_rejected, summary.errors) == (2, 0, 0)
+
+    [deferred] = forge.collector.of(ClaimReleaseDeferred)
+    assert (deferred.agent_id, deferred.waiting) == ("dev-2", ["dev-1"])
+    events = forge.collector.events
+    landed = next(
+        i for i, e in enumerate(events) if isinstance(e, MergeAccepted) and e.agent_id == "dev-2"
+    )
+    granted = next(
+        i for i, e in enumerate(events)
+        if isinstance(e, ClaimWaitEnded) and e.outcome is WaitOutcome.GRANTED
+    )  # fmt: skip
+    assert landed < granted, "the claim passes to dev-1 only after dev-2's change landed"
+
+    assert "GRANTED: you now hold the claim on shop/pricing.py::calculate_price" in logs["dev-1"]
+    assert "changed while you waited" in logs["dev-1"]
+    pricing = (git_repo / "shop/pricing.py").read_text()
+    assert "unit_price must be non-negative" in pricing and "# bulk discount" in pricing
+    assert forge.claims.active_claims() == {}

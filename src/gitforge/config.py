@@ -31,6 +31,8 @@ Example::
       claims: true                        # offer the claim tools
       notices: true                       # inject staleness notices (false: only recorded)
       gate: true                          # reject merges that fail the tests (false: record only)
+    coordination:
+      wait_timeout: 300                   # seconds wait_for_release waits before giving up
 """
 
 import re
@@ -59,6 +61,7 @@ RESOLVER_ID = "resolver"
 
 RUN_FILE_KEYS = {
     "repo", "target_branch", "coordinator", "proxy", "perception", "agents", "merge", "layers",
+    "coordination",
 }  # fmt: skip
 
 FAKE_UPSTREAM = "fake"
@@ -121,6 +124,13 @@ class LayerSettings:
 
 
 @dataclass(frozen=True)
+class CoordinationSettings:
+    """How agents blocked by each other's claims are unblocked (ADR 0015)."""
+
+    wait_timeout_s: float = 300.0  # how long wait_for_release waits for a claim
+
+
+@dataclass(frozen=True)
 class RunConfig:
     repo: Path
     agents: tuple[AgentConfig, ...]
@@ -130,6 +140,7 @@ class RunConfig:
     perception: PerceptionSettings = field(default_factory=PerceptionSettings)
     merge: MergeSettings = field(default_factory=MergeSettings)
     layers: LayerSettings = field(default_factory=LayerSettings)
+    coordination: CoordinationSettings = field(default_factory=CoordinationSettings)
 
 
 def load_run_config(path: Path) -> RunConfig:
@@ -191,7 +202,16 @@ def parse_run_config(
         perception=PerceptionSettings(**perception_data),
         merge=_parse_merge(dict(data.get("merge") or {}), base_dir, set(ids)),
         layers=LayerSettings(**layers_data),
+        coordination=_parse_coordination(dict(data.get("coordination") or {})),
     )
+
+
+def _parse_coordination(data: dict[str, Any]) -> CoordinationSettings:
+    _check_keys("coordination", data, {"wait_timeout"})
+    wait_timeout = float(data.get("wait_timeout", CoordinationSettings.wait_timeout_s))
+    if wait_timeout <= 0:
+        raise ConfigError("coordination.wait_timeout must be positive")
+    return CoordinationSettings(wait_timeout_s=wait_timeout)
 
 
 def _parse_merge(data: dict[str, Any], base_dir: Path, agent_ids: set[str]) -> MergeSettings:

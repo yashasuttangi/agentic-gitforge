@@ -1,0 +1,24 @@
+# Waiting for a claim instead of giving up (ADR 0015). $0: scripted agents, fake upstream.
+# The collision of the first real-model run, where dev-1 stopped and asked a question:
+#
+#   dev-2 claims calculate_price and changes it (rejects negative unit prices).
+#   dev-1's claim is rejected, so it calls wait_for_release and is queued.
+#   dev-2 releases it before submitting: the claim stays with dev-2 until its change lands.
+#   dev-2's merge lands; the claim passes to dev-1, whose workspace gets dev-2's change.
+#   dev-1 adds a bulk discount on top of it, and its merge lands too.
+#
+# Usage: gitforge init --repo ../shop && gitforge run eval/scenarios/claim-wait/run.yaml
+repo: ../../../../shop
+target_branch: main
+proxy:
+  port: 8787
+  upstream: fake
+merge:
+  verify: [python, -m, pytest, -q]
+coordination:
+  wait_timeout: 60
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+  - id: dev-2
+    script: dev-2.yaml

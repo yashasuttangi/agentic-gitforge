@@ -1,0 +1,16 @@
+steps:
+  - prompt: Give calculate_price a bulk discount. Here is the pricing module.
+    files: [shop/pricing.py]
+  - wait: dev-2-claimed
+  - claim: {file: shop/pricing.py, entity: calculate_price}   # rejected: dev-2 holds it
+  - signal: dev-1-waiting
+  - call:
+      tool: wait_for_release
+      arguments: {file_path: shop/pricing.py, entity_name: calculate_price}
+      expect: GRANTED                     # after dev-2's change has landed
+  - edit:                                 # on top of dev-2's version
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity\n    if quantity >= 100:\n        gross *= 0.95  # bulk discount\n"
+  - submit: {message: Add a bulk discount to calculate_price, expect: ACCEPTED}
+  - release: {file: shop/pricing.py, entity: calculate_price}

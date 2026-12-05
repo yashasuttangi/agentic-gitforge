@@ -4,6 +4,7 @@ worktrees ──► watchers ──► tracker ──► staleness engine ◄─
                      └──► perception (per-agent index)        ▲   ▲                 ▲
 agents ──► proxy ──► StalenessHook: perceive ─► engine ───────┘   │                 │ lands
       └──► MCP endpoint ─┬► claim service ──► coordinator (Weave) ┘                 │
+                         │   └► wait queue: hand-over once the holder's change lands ◄┤
                          └► submit_work ──► merge queue: merge ─► resolve ─► test ─┘
 every component ──► event bus ──► SQLite recorder
 """
@@ -47,16 +48,18 @@ from gitforge.events.models import (
     NoticeDropped,
     RunStarted,
     StalenessDetected,
+    WaitOutcome,
 )
 from gitforge.intent.claims import ClaimService, resolve_entity
 from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
 from gitforge.intent.weave import WeaveCoordinator, require_weave
 from gitforge.mcp.server import McpServer, Tool
-from gitforge.mcp.tools import SUBMIT_TOOL, build_server
+from gitforge.mcp.tools import SUBMIT_TOOL, build_server, describe_wait
 from gitforge.merge.engine import GitMergeEngine, MergeEngine, WeaveMergeEngine
 from gitforge.merge.queue import MergeQueue
 from gitforge.merge.resolver import AgentResolver
 from gitforge.merge.submit import SubmissionService
+from gitforge.merge.sync import describe_update, has_unlanded_change, update_from_target
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.app import create_app
 from gitforge.proxy.calllog import CallLogWriter
@@ -138,7 +141,11 @@ class Forge:
         self.engine = StalenessEngine(self.bus)
         coordinator = make_coordinator(config.coordinator, self.repo)
         self.claims = ClaimService(
-            coordinator, self.engine, self.bus, announce_watchers=config.layers.notices
+            coordinator,
+            self.engine,
+            self.bus,
+            announce_watchers=config.layers.notices,
+            has_unlanded_change=self._has_unlanded_change,
         )
         self.mcp = self._build_mcp()
         self.worktrees = WorktreeManager(self.repo, self.run_id)
@@ -225,6 +232,25 @@ class Forge:
         """Offer more MCP tools (call before the run starts)."""
         self.extra_tools.extend(tools)
         self.mcp = self._build_mcp()
+
+    def wait_for_release(self, agent_id: str, entity_id: str) -> str:
+        """The ``wait_for_release`` tool: wait for the claim, then bring the previous
+        holder's landed work into the agent's worktree and describe what changed."""
+        timeout = self.config.coordination.wait_timeout_s
+        result = self.claims.wait_for(agent_id, entity_id, timeout)
+        if result.status is not WaitOutcome.GRANTED or agent_id not in self.agent_worktrees:
+            return describe_wait(result)
+        worktree = self.agent_worktrees[agent_id].path
+        target = self.config.target_branch
+        try:
+            update = describe_update(
+                update_from_target(worktree, agent_id, target), worktree, entity_id, target
+            )
+        except Exception as exc:
+            log.exception("failed to update %s's workspace from %s", agent_id, target)
+            self.bus.publish(EngineError(source=f"wait:{agent_id}", message=repr(exc)))
+            update = f"(GitForge could not update your workspace from {target}: {exc})"
+        return describe_wait(result, update)
 
     def submit_work(self, agent_id: str, message: str) -> str:
         """The ``submit_work`` tool: commit, merge, test, land; returns the agent's report."""
@@ -330,6 +356,7 @@ class Forge:
             if self.merge_queue is not None:
                 await asyncio.to_thread(self.merge_queue.drain)  # proxy stays up for the resolver
         finally:  # also on Ctrl+C, which cancels this coroutine
+            self.claims.cancel_all()  # no tool call may keep the server from stopping
             for process in self.processes.values():
                 process.terminate()
             if serving is not None:
@@ -378,7 +405,7 @@ class Forge:
                 if code is not None:
                     del running[agent_id]
                     self.bus.publish(AgentExited(agent_id=agent_id, returncode=code))
-                    self.claims.release_all(agent_id)
+                    self.claims.agent_exited(agent_id)
                     self._submit_leftovers(agent_id)
             await asyncio.sleep(0.1)
 
@@ -394,6 +421,15 @@ class Forge:
     def _on_landed(self) -> None:
         if self.monitor is not None:
             self.monitor.poll()  # notify other agents now, not at the next poll
+        self.claims.settle()  # hand over claims whose holder's change has now landed
+
+    def _has_unlanded_change(self, agent_id: str, entity_id: str) -> bool:
+        worktree = self.agent_worktrees.get(agent_id)
+        if worktree is None:
+            return False
+        return has_unlanded_change(
+            worktree.path, worktree.base_commit, self.config.target_branch, entity_id
+        )
 
     def _build_mcp(self, submit: Callable[[str, str], str] | None = None) -> McpServer:
         claims = self.claims if self.config.layers.claims else None
@@ -407,6 +443,7 @@ class Forge:
             submit,
             extra=self.extra_tools,
             access=lambda agent_id: allowed.get(agent_id, ()),
+            wait=self.wait_for_release,
         )
 
     def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:

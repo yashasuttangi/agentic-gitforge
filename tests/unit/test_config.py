@@ -114,3 +114,14 @@ def test_invalid_layers(layers: dict[str, object], message: str) -> None:
     data = {"repo": ".", "agents": [{"id": "a", "task": "t", "preset": "p"}], "layers": layers}
     with pytest.raises(ConfigError, match=message):
         parse_run_config(data, Path("."))
+
+
+def test_coordination_section() -> None:
+    base: dict[str, object] = {"repo": ".", "agents": [{"id": "a", "script": "a.yaml"}]}
+    assert parse_run_config(base, Path("/x")).coordination.wait_timeout_s == 300.0
+    config = parse_run_config({**base, "coordination": {"wait_timeout": 30}}, Path("/x"))
+    assert config.coordination.wait_timeout_s == 30.0
+    with pytest.raises(ConfigError, match="must be positive"):
+        parse_run_config({**base, "coordination": {"wait_timeout": 0}}, Path("/x"))
+    with pytest.raises(ConfigError, match="unknown keys"):
+        parse_run_config({**base, "coordination": {"nope": 1}}, Path("/x"))

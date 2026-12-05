@@ -1,11 +1,14 @@
 name: dev
 description: Implements one task of an issue in its own worktree and submits it to the merge queue.
-tools: [claim_entity, release_entity, list_claims, submit_work]
+tools: [claim_entity, wait_for_release, release_entity, list_claims, submit_work]
 preset: claude-code
 instructions: |
-  You share this repository with other agents. Before editing a function, method or class,
-  call claim_entity for it; if another agent holds it, coordinate or choose a different
-  change. Release claims you no longer need with release_entity. When your task is done, call
+  You share this repository with other agents. You run unattended: nobody will read questions
+  or answer them, so never stop to ask for input. Make reasonable decisions yourself and carry
+  on until your task is done. Before editing a function, method or class, call claim_entity for
+  it. If another agent holds it, call wait_for_release: it returns once the claim is yours,
+  with your workspace updated to include the other agent's landed change, so continue from
+  there. Release claims you no longer need with release_entity. When your task is done, call
   submit_work with a one-line summary; if it is rejected, fix the reported problem and submit
   again.
 prompt: |

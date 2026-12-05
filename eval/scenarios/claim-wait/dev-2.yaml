@@ -1,0 +1,16 @@
+steps:
+  - prompt: Make calculate_price reject negative unit prices. Here is the pricing module.
+    files: [shop/pricing.py]
+  - claim: {file: shop/pricing.py, entity: calculate_price}
+  - signal: dev-2-claimed
+  - edit:
+      file: shop/pricing.py
+      old: "    if quantity < 0:\n"
+      new: "    if unit_price < 0:\n        raise ValueError(\"unit_price must be non-negative\")\n    if quantity < 0:\n"
+  - wait: dev-1-waiting
+  - sleep: 0.5                            # dev-1 is queued behind dev-2's claim by now
+  - call:                                 # released before submitting: kept until it lands
+      tool: release_entity
+      arguments: {file_path: shop/pricing.py, entity_name: calculate_price}
+      expect: shop/pricing.py::calculate_price stays claimed by you
+  - submit: {message: Reject negative unit prices in calculate_price, expect: ACCEPTED}

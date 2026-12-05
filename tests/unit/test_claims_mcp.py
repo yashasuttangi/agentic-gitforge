@@ -1,5 +1,7 @@
 """Claim service and MCP endpoint (no network, in-memory coordinator)."""
 
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -178,3 +180,58 @@ def test_tools_are_limited_per_agent(setup: Setup) -> None:
     assert "unknown tool" in denied["error"]["message"]
     everything = [t["name"] for t in rpc(server, "other", "tools/list")["result"]["tools"]]
     assert "submit_work" in everything  # None from access: no limit
+
+
+def test_wait_and_deferred_release_over_mcp(setup: Setup) -> None:
+    service, _, _, _, resolve = setup
+    unlanded = {("dev-2", PRICE)}
+    service.has_unlanded_change = lambda agent, entity: (agent, entity) in unlanded
+    server = build_server(service, resolve)
+    args = {"file_path": "shop/pricing.py", "entity_name": "calculate_price"}
+
+    text, _ = call(server, "dev-2", "wait_for_release", **args)
+    assert text == f"GRANTED: you now hold the claim on {PRICE}."  # it was free
+    text, _ = call(server, "dev-1", "claim_entity", **args)
+    assert "Call wait_for_release to wait for it" in text
+
+    waited: list[str] = []
+
+    def wait() -> None:
+        waited.append(call(server, "dev-1", "wait_for_release", **args)[0])
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    while service.waits() != {"dev-1": PRICE}:
+        time.sleep(0.01)
+    text, _ = call(server, "dev-2", "release_entity", **args)
+    assert text.startswith(f"{PRICE} stays claimed by you until your change to it lands")
+    assert "dev-1 will then get it" in text
+
+    unlanded.clear()
+    assert service.settle() == [PRICE]
+    thread.join(5)
+    assert waited == [f"GRANTED: you now hold the claim on {PRICE} (dev-2 released it)."]
+
+
+def test_describe_wait_outcomes() -> None:
+    from gitforge.events.models import WaitOutcome
+    from gitforge.intent.claims import WaitResult
+    from gitforge.mcp.tools import describe_wait
+
+    timed_out = describe_wait(WaitResult(WaitOutcome.TIMED_OUT, PRICE, ["dev-2"], waited_s=300))
+    assert timed_out.startswith(f"TIMED OUT: {PRICE} is still claimed by dev-2 after 300s.")
+    deadlock = describe_wait(WaitResult(WaitOutcome.DEADLOCK, PRICE, ["dev-1"], ["dev-2", "dev-1"]))
+    assert "you -> dev-1 -> you each wait for an entity the next one holds" in deadlock
+    cancelled = describe_wait(WaitResult(WaitOutcome.CANCELLED, PRICE))
+    assert cancelled.startswith("CANCELLED: the run is ending.")
+    granted = describe_wait(WaitResult(WaitOutcome.GRANTED, PRICE, ["dev-2"]), "Updated.")
+    assert granted == f"GRANTED: you now hold the claim on {PRICE} (dev-2 released it). Updated."
+
+
+def test_instructions_say_agents_run_unattended() -> None:
+    from gitforge.agents.roles import load_roles
+    from gitforge.mcp.tools import INSTRUCTIONS
+
+    for text in (INSTRUCTIONS, load_roles()["dev"].instructions):
+        assert "never stop to ask for input" in text
+        assert "wait_for_release" in text
