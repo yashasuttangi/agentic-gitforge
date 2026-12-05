@@ -4,6 +4,8 @@ import shutil
 import socket
 from pathlib import Path
 
+import yaml
+
 from gitforge.config import load_run_config
 from gitforge.forge import Forge, run_log_path
 from gitforge.intent.weave import setup_repo
@@ -19,19 +21,15 @@ def prepare_scenario(name: str, repo: Path, tmp_path: Path) -> Path:
     scenario = tmp_path / name
     shutil.copytree(SCENARIO.parent / name, scenario)
     run_file = scenario / "run.yaml"
-    text = (
-        run_file.read_text()
-        .replace("repo: ../../../../shop", f"repo: {repo}")
-        .replace("port: 8787", f"port: {_free_port()}")
-    )
+    data = yaml.safe_load(run_file.read_text())
+    data["repo"] = str(repo)
+    data.setdefault("proxy", {})["port"] = _free_port()
     if shutil.which("weave"):
         setup_repo(repo)
-    else:
-        text = text.replace("coordinator: weave", "coordinator: memory")
-        text = text.replace("engine: weave", "engine: git")
-        if "merge:" not in text:
-            text += "merge:\n  engine: git\n"
-    run_file.write_text(text)
+    else:  # both default to Weave, whether or not the run file names them
+        data["coordinator"] = "memory"
+        data.setdefault("merge", {})["engine"] = "git"
+    run_file.write_text(yaml.safe_dump(data, sort_keys=False))
     return run_file
 
 
