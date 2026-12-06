@@ -7,19 +7,20 @@ import pytest
 from gitforge.agents.presets import LaunchContext, build_command
 from gitforge.agents.roles import apply_role, load_roles, parse_role
 from gitforge.config import AgentConfig, ConfigError
-from gitforge.mcp.tools import CLAIM_TOOLS, SUBMIT_TOOL
+from gitforge.mcp.tools import CLAIM_TOOLS, REQUEST_TOOL, SUBMIT_TOOL
 
 CTX = LaunchContext(base_url="http://x/agents/a", mcp_url="http://x/agents/a/mcp")
 
 
 def test_built_in_roles() -> None:
     roles = load_roles()
-    assert set(roles) == {"dev", "qa", "resolver", "planner"}
-    assert roles["dev"].tools == (*CLAIM_TOOLS, SUBMIT_TOOL)
+    assert set(roles) == {"dev", "qa", "resolver", "planner", "coordinator"}
+    assert roles["dev"].tools == (*CLAIM_TOOLS, SUBMIT_TOOL, REQUEST_TOOL)
     assert roles["qa"].tools == ("report_criteria", "capture_screenshots") and roles[
         "planner"
     ].tools == ("submit_plan",)
     assert roles["resolver"].tools == ()
+    assert roles["coordinator"].tools == ("list_claims", "resolve_case")
     assert all(r.preset == "claude-code" and r.instructions for r in roles.values())
 
 

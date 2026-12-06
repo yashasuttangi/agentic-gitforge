@@ -1,0 +1,29 @@
+# A deadlock settled by the coordinator agent (ADR 0015). $0: scripted agents, fake upstream.
+#
+#   dev-1 claims calculate_price, dev-2 claims calculate_tax.
+#   dev-1 waits for calculate_tax (held by dev-2).
+#   dev-2 waits for calculate_price (held by dev-1): that closes a cycle, so GitForge refuses
+#   the wait as a DEADLOCK and starts the coordinator on the case.
+#   The coordinator takes calculate_tax from dev-2: it passes to dev-1, whose wait returns.
+#   dev-1 gets its instruction in its next model call; dev-2 gets its own as the answer.
+#   dev-1 lands both changes; dev-2 then waits for calculate_price and builds on dev-1's work.
+#
+# Usage: gitforge init --repo ../shop && gitforge run eval/scenarios/deadlock-coordinator/run.yaml
+repo: ../../../../shop
+target_branch: main
+proxy:
+  port: 8787
+  upstream: fake
+merge:
+  verify: [python, -m, pytest, -q]
+coordination:
+  wait_timeout: 60
+  coordinator:
+    script: coordinator.yaml
+agents:
+  - id: dev-1
+    script: dev-1.yaml
+    task: Add an exempt flag to calculate_tax and a bulk discount to calculate_price.
+  - id: dev-2
+    script: dev-2.yaml
+    task: Make calculate_price reject negative unit prices.

@@ -1,6 +1,7 @@
 name: dev
 description: Implements one task of an issue in its own worktree and submits it to the merge queue.
-tools: [claim_entity, wait_for_release, release_entity, list_claims, submit_work]
+tools: [claim_entity, wait_for_release, release_entity, list_claims, submit_work,
+        request_coordination]
 preset: claude-code
 instructions: |
   You share this repository with other agents. You run unattended: nobody will read questions

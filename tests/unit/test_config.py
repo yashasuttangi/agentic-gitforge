@@ -122,6 +122,25 @@ def test_coordination_section() -> None:
     config = parse_run_config({**base, "coordination": {"wait_timeout": 30}}, Path("/x"))
     assert config.coordination.wait_timeout_s == 30.0
     with pytest.raises(ConfigError, match="must be positive"):
+        parse_run_config({**base, "coordination": {"timeout": -1}}, Path("/x"))
+    with pytest.raises(ConfigError, match="must be positive"):
         parse_run_config({**base, "coordination": {"wait_timeout": 0}}, Path("/x"))
     with pytest.raises(ConfigError, match="unknown keys"):
         parse_run_config({**base, "coordination": {"nope": 1}}, Path("/x"))
+
+
+def test_coordinator_agent() -> None:
+    base: dict[str, object] = {"repo": ".", "agents": [{"id": "dev-1", "script": "a.yaml"}]}
+    coordination = {"coordinator": {"preset": "claude-code", "model": "m"}, "timeout": 90}
+    config = parse_run_config({**base, "coordination": coordination}, Path("/x"))
+    coordinator = config.coordination.coordinator
+    assert coordinator is not None
+    assert (coordinator.id, coordinator.role, coordinator.model) == (
+        "coordinator",
+        "coordinator",
+        "m",
+    )
+    assert config.coordination.timeout_s == 90.0
+    clash = {"coordinator": {"id": "dev-1", "script": "c.yaml"}}
+    with pytest.raises(ConfigError, match="clashes"):
+        parse_run_config({**base, "coordination": clash}, Path("/x"))

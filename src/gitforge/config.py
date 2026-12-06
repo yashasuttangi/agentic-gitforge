@@ -33,6 +33,10 @@ Example::
       gate: true                          # reject merges that fail the tests (false: record only)
     coordination:
       wait_timeout: 300                   # seconds wait_for_release waits before giving up
+      coordinator:                        # optional agent for deadlocks, long waits, requests
+        preset: claude-code
+        model: claude-haiku-5-5
+      timeout: 600                        # seconds the coordinator may take per case
 """
 
 import re
@@ -57,6 +61,7 @@ COORDINATORS = ("weave", "memory")
 MERGE_ENGINES = ("weave", "git")
 DEFAULT_VERIFY_COMMAND = ("python", "-m", "pytest", "-q")
 RESOLVER_ID = "resolver"
+COORDINATOR_ID = "coordinator"
 """Claim stores: Weave in the main repo, or in-memory (tests, machines without Weave)."""
 
 RUN_FILE_KEYS = {
@@ -128,6 +133,8 @@ class CoordinationSettings:
     """How agents blocked by each other's claims are unblocked (ADR 0015)."""
 
     wait_timeout_s: float = 300.0  # how long wait_for_release waits for a claim
+    coordinator: AgentConfig | None = None  # decides what waiting cannot settle
+    timeout_s: float = 600.0  # how long the coordinator may take per case
 
 
 @dataclass(frozen=True)
@@ -202,16 +209,31 @@ def parse_run_config(
         perception=PerceptionSettings(**perception_data),
         merge=_parse_merge(dict(data.get("merge") or {}), base_dir, set(ids)),
         layers=LayerSettings(**layers_data),
-        coordination=_parse_coordination(dict(data.get("coordination") or {})),
+        coordination=_parse_coordination(dict(data.get("coordination") or {}), base_dir, set(ids)),
     )
 
 
-def _parse_coordination(data: dict[str, Any]) -> CoordinationSettings:
-    _check_keys("coordination", data, {"wait_timeout"})
-    wait_timeout = float(data.get("wait_timeout", CoordinationSettings.wait_timeout_s))
-    if wait_timeout <= 0:
-        raise ConfigError("coordination.wait_timeout must be positive")
-    return CoordinationSettings(wait_timeout_s=wait_timeout)
+def _parse_coordination(
+    data: dict[str, Any], base_dir: Path, agent_ids: set[str]
+) -> CoordinationSettings:
+    _check_keys("coordination", data, {"wait_timeout", "coordinator", "timeout"})
+    defaults = CoordinationSettings()
+    wait_timeout = float(data.get("wait_timeout", defaults.wait_timeout_s))
+    timeout = float(data.get("timeout", defaults.timeout_s))
+    if wait_timeout <= 0 or timeout <= 0:
+        raise ConfigError("coordination: wait_timeout and timeout must be positive")
+    coordinator = None
+    if data.get("coordinator") is not None:
+        coordinator_data = {
+            "id": COORDINATOR_ID, "role": "coordinator", "task": "(case prompt)",
+            **data["coordinator"],
+        }  # fmt: skip
+        coordinator = _parse_agent(coordinator_data, base_dir)
+        if coordinator.id in agent_ids | {RESOLVER_ID}:
+            raise ConfigError(f"coordinator id {coordinator.id!r} clashes with another agent id")
+    return CoordinationSettings(
+        wait_timeout_s=wait_timeout, coordinator=coordinator, timeout_s=timeout
+    )
 
 
 def _parse_merge(data: dict[str, Any], base_dir: Path, agent_ids: set[str]) -> MergeSettings:

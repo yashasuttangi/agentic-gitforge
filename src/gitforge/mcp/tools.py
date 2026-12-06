@@ -19,10 +19,12 @@ SERVER_NAME = "gitforge"
 WAIT_TOOL = "wait_for_release"
 CLAIM_TOOLS = ("claim_entity", WAIT_TOOL, "release_entity", "list_claims")
 SUBMIT_TOOL = "submit_work"
+REQUEST_TOOL = "request_coordination"  # offered when a coordinator is configured
+DECIDE_TOOL = "resolve_case"  # the coordinator's
 PLAN_TOOL = "submit_plan"
 CRITERIA_TOOL = "report_criteria"
 SCREENSHOT_TOOL = "capture_screenshots"
-TOOL_NAMES = (*CLAIM_TOOLS, SUBMIT_TOOL)  # offered to every run's agents (by role)
+TOOL_NAMES = (*CLAIM_TOOLS, SUBMIT_TOOL, REQUEST_TOOL)  # offered to run agents (by role)
 
 UNATTENDED = (
     "You run unattended: nobody will read questions or answer them, so never stop to ask for "

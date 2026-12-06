@@ -5,6 +5,7 @@ worktrees ──► watchers ──► tracker ──► staleness engine ◄─
 agents ──► proxy ──► StalenessHook: perceive ─► engine ───────┘   │                 │ lands
       └──► MCP endpoint ─┬► claim service ──► coordinator (Weave) ┘                 │
                          │   └► wait queue: hand-over once the holder's change lands ◄┤
+                         ├► deadlock / timeout / request ─► coordinator agent (cases) │
                          └► submit_work ──► merge queue: merge ─► resolve ─► test ─┘
 every component ──► event bus ──► SQLite recorder
 """
@@ -32,6 +33,8 @@ from gitforge.config import (
     ProxySettings,
     RunConfig,
 )
+from gitforge.coordination.mailbox import Mailbox
+from gitforge.coordination.runtime import CoordinatorRuntime
 from gitforge.entities.versions import VersionStore
 from gitforge.events.bus import EventBus, EventCollector
 from gitforge.events.models import (
@@ -150,6 +153,10 @@ class Forge:
             announce_watchers=config.layers.notices,
             has_unlanded_change=self._has_unlanded_change,
         )
+        self.mailbox = Mailbox()  # coordinator instructions for running agents
+        self.coordinator: CoordinatorRuntime | None = None
+        if config.coordination.coordinator is not None and config.layers.claims:
+            self.coordinator = CoordinatorRuntime(self, config.coordination.coordinator)
         self.mcp = self._build_mcp()
         self.worktrees = WorktreeManager(self.repo, self.run_id)
         self.git = Git(self.repo)
@@ -174,6 +181,8 @@ class Forge:
             build_command(agent, _PLACEHOLDER_CONTEXT)
         if self.config.merge.resolver is not None:
             build_command(self.config.merge.resolver, _PLACEHOLDER_CONTEXT)
+        if self.coordinator is not None:
+            build_command(self.coordinator.config, _PLACEHOLDER_CONTEXT)
         merge_engine = make_merge_engine(
             self.config.merge, self.repo, self.worktrees.root / INTEGRATION_DIR
         )
@@ -196,6 +205,8 @@ class Forge:
             watcher = WorktreeWatcher(worktree.path, on_change)
             watcher.start()
             self.watchers.append(watcher)
+        if self.coordinator is not None:
+            self.coordinator.prepare(base)
         self.monitor = BranchMonitor(self.repo, self.config.target_branch, self.on_main_commit)
         self.monitor.start()
         self._start_merge_queue(merge_engine, base)
@@ -239,22 +250,29 @@ class Forge:
 
     def wait_for_release(self, agent_id: str, entity_id: str) -> str:
         """The ``wait_for_release`` tool: wait for the claim, then bring the previous
-        holder's landed work into the agent's worktree and describe what changed."""
+        holder's landed work into the agent's worktree and describe what changed. A wait that
+        would deadlock or timed out goes to the coordinator, when one is configured."""
         timeout = self.config.coordination.wait_timeout_s
         result = self.claims.wait_for(agent_id, entity_id, timeout)
-        if result.status is not WaitOutcome.GRANTED or agent_id not in self.agent_worktrees:
-            return describe_wait(result)
+        if result.status is WaitOutcome.GRANTED and agent_id in self.agent_worktrees:
+            return describe_wait(result, self.update_workspace(agent_id, entity_id))
+        unsettled = result.status in (WaitOutcome.DEADLOCK, WaitOutcome.TIMED_OUT)
+        if unsettled and self.coordinator is not None:
+            return self.coordinator.escalate_wait(agent_id, result)
+        return describe_wait(result)
+
+    def update_workspace(self, agent_id: str, entity_id: str) -> str:
+        """Merge the target branch into ``agent_id``'s worktree after it was handed
+        ``entity_id``; returns what the agent is told about it."""
         worktree = self.agent_worktrees[agent_id].path
         target = self.config.target_branch
         try:
-            update = describe_update(
-                update_from_target(worktree, agent_id, target), worktree, entity_id, target
-            )
+            sync = update_from_target(worktree, agent_id, target)
+            return describe_update(sync, worktree, entity_id, target)
         except Exception as exc:
             log.exception("failed to update %s's workspace from %s", agent_id, target)
             self.bus.publish(EngineError(source=f"wait:{agent_id}", message=repr(exc)))
-            update = f"(GitForge could not update your workspace from {target}: {exc})"
-        return describe_wait(result, update)
+            return f"(GitForge could not update your workspace from {target}: {exc})"
 
     def submit_work(self, agent_id: str, message: str) -> str:
         """The ``submit_work`` tool: commit, merge, test, land; returns the agent's report."""
@@ -288,6 +306,7 @@ class Forge:
             self.bus,
             agent_ids=set(self.agent_worktrees),
             inject=self.config.layers.notices,
+            mailbox=self.mailbox,
         )
         return create_app(
             proxy,
@@ -362,6 +381,8 @@ class Forge:
             self._flag_incomplete()
         finally:  # also on Ctrl+C, which cancels this coroutine
             self.claims.cancel_all()  # no tool call may keep the server from stopping
+            if self.coordinator is not None:
+                self.coordinator.stop()
             for process in self.processes.values():
                 process.terminate()
             if serving is not None:
@@ -466,17 +487,21 @@ class Forge:
         agents = [*self.config.agents]
         if self.config.merge.resolver is not None:
             agents.append(self.config.merge.resolver)
+        extra = list(self.extra_tools)
+        if self.coordinator is not None:
+            agents.append(self.coordinator.config)
+            extra += self.coordinator.tools()
         allowed = {a.id: a.tools for a in agents}
         return build_server(
             claims,
-            self._resolve_entity,
+            self.resolve_entity,
             submit,
-            extra=self.extra_tools,
+            extra=extra,
             access=lambda agent_id: allowed.get(agent_id, ()),
             wait=self.wait_for_release,
         )
 
-    def _resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
+    def resolve_entity(self, agent_id: str, file_path: str, name: str) -> str:
         return resolve_entity(self.perception, agent_id, file_path, name)
 
     def _apply_changes(self, changes: list[EntityChange]) -> None:
@@ -498,10 +523,15 @@ def with_roles(config: RunConfig) -> RunConfig:
     """``config`` with each agent's tools and instructions filled in from its role."""
     roles = load_roles(config.repo)
     resolver = config.merge.resolver
+    coordinator = config.coordination.coordinator
     return replace(
         config,
         agents=tuple(apply_role(a, roles) for a in config.agents),
         merge=replace(config.merge, resolver=apply_role(resolver, roles) if resolver else None),
+        coordination=replace(
+            config.coordination,
+            coordinator=apply_role(coordinator, roles) if coordinator else None,
+        ),
     )
 
 

@@ -1,0 +1,21 @@
+steps:
+  - prompt: Make calculate_price reject negative unit prices. Here is the pricing module.
+    files: [shop/pricing.py]
+  - wait: dev-1-claimed
+  - claim: {file: shop/pricing.py, entity: calculate_tax}
+  - signal: dev-2-claimed
+  - wait: dev-1-waiting
+  - sleep: 0.5                            # dev-1 is waiting for calculate_tax by now
+  - call:                                 # would close the cycle: refused, escalated
+      tool: wait_for_release
+      arguments: {file_path: shop/pricing.py, entity_name: calculate_price}
+      expect: "DEADLOCK: waiting for shop/pricing.py::calculate_price would deadlock"
+  - call:                                 # as instructed: no cycle any more, so it queues
+      tool: wait_for_release
+      arguments: {file_path: shop/pricing.py, entity_name: calculate_price}
+      expect: GRANTED                     # once dev-1's merge has landed
+  - edit:                                 # on top of dev-1's version
+      file: shop/pricing.py
+      old: "    if quantity < 0:\n"
+      new: "    if unit_price < 0:\n        raise ValueError(\"unit_price must be non-negative\")\n    if quantity < 0:\n"
+  - submit: {message: Reject negative unit prices, expect: ACCEPTED}

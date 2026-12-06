@@ -194,6 +194,46 @@ class NoticeDropped(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class CoordinationRequested(Event):
+    """An agent needs a decision: its wait would deadlock or timed out, or it asked."""
+
+    request_id: str
+    agent_id: str
+    kind: str  # "deadlock", "timeout" or "request"
+    entity_id: str | None
+    agents: list[str]  # every agent involved
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class CoordinationStarted(Event):
+    """The coordinator agent was started on a case: one or more overlapping requests."""
+
+    case_id: str
+    agents: list[str]
+    requests: list[str]  # request ids
+
+
+@dataclass(frozen=True, kw_only=True)
+class CoordinationDecided(Event):
+    case_id: str
+    decided_by: str  # "coordinator", or "fallback" when it made no decision
+    summary: str
+    messages: dict[str, str]  # agent id -> instruction
+    releases: list[str]  # "agent:entity" claims taken away
+    grants: list[str]  # "agent:entity" claims given
+
+
+@dataclass(frozen=True, kw_only=True)
+class CoordinatorMessageDelivered(Event):
+    """A coordinator's instruction reached a running agent in its next model call."""
+
+    agent_id: str
+    call_id: str
+    case_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class WorkSubmitted(Event):
     submission_id: str
     agent_id: str

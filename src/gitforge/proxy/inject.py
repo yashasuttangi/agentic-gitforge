@@ -5,15 +5,17 @@ agent's notices -> render them into the outgoing request. So the very call that 
 contains stale code already carries the notice.
 
 With ``inject=False`` (``layers.notices: false``) notices are detected and recorded but never
-delivered, which measures what an agent would have missed.
+delivered, which measures what an agent would have missed. Coordinator instructions waiting
+in the ``mailbox`` are delivered in the same block either way.
 """
 
 import logging
 from pathlib import Path
 
+from gitforge.coordination.mailbox import Mailbox, render_messages
 from gitforge.entities.versions import VersionStore
 from gitforge.events.bus import EventBus
-from gitforge.events.models import ModelCallLogged, ModelCallPerceived
+from gitforge.events.models import CoordinatorMessageDelivered, ModelCallLogged, ModelCallPerceived
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.calllog import CallRecord
 from gitforge.proxy.providers.base import JSON, ProviderAdapter
@@ -33,6 +35,7 @@ class StalenessHook:
         bus: EventBus,
         agent_ids: set[str],
         inject: bool = True,
+        mailbox: Mailbox | None = None,
     ) -> None:
         self._adapter = adapter
         self._perception = perception
@@ -41,6 +44,7 @@ class StalenessHook:
         self._bus = bus
         self._agent_ids = agent_ids
         self._inject = inject
+        self._mailbox = mailbox
 
     def before_forward(self, agent_id: str, call_id: str, request: JSON) -> str | None:
         if agent_id not in self._agent_ids:
@@ -53,7 +57,15 @@ class StalenessHook:
         self._bus.publish(
             ModelCallPerceived(agent_id=agent_id, call_id=call_id, context=context, stale=stale)
         )
-        return render_notices(notices, self._versions) if notices else None
+        blocks = [render_notices(notices, self._versions)] if notices else []
+        messages = self._mailbox.take(agent_id) if self._mailbox is not None else []
+        if messages:
+            blocks.append(render_messages(messages))
+            for case_id in dict.fromkeys(m.case_id for m in messages):
+                self._bus.publish(
+                    CoordinatorMessageDelivered(agent_id=agent_id, call_id=call_id, case_id=case_id)
+                )
+        return "\n\n".join(blocks) or None
 
     def after_call(self, record: CallRecord, log_path: Path | None) -> None:
         self._bus.publish(

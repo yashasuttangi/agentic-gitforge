@@ -73,3 +73,29 @@ def test_mcp_route_http_behavior(forge: Forge) -> None:
         note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
         assert client.post("/agents/dev-1/mcp", json=note).status_code == 202
         assert client.post("/agents/dev-1/mcp", content=b"{not json").status_code == 400
+
+
+def test_coordination_tools_by_role(git_repo: Path, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from gitforge.config import CoordinationSettings
+
+    agents = tuple(AgentConfig(id=i, task="t", preset="claude-code") for i in ("dev-1", "dev-2"))
+    coordinator = AgentConfig(id="coordinator", task="-", role="coordinator", preset="claude-code")
+    config = RunConfig(repo=git_repo, agents=agents, coordinator="memory",
+                       merge=MergeSettings(engine="git"))  # fmt: skip
+    plain = Forge(config, run_id="plain")
+    coordinated = Forge(
+        replace(config, coordination=CoordinationSettings(coordinator=coordinator)), run_id="c"
+    )
+
+    def tools(forge: Forge, agent: str) -> list[str]:
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        return [t["name"] for t in forge.mcp.handle(agent, message)["result"]["tools"]]  # type: ignore[index]
+
+    assert "request_coordination" not in tools(plain, "dev-1")
+    assert "request_coordination" in tools(coordinated, "dev-1")
+    assert "resolve_case" not in tools(coordinated, "dev-1")
+    assert tools(coordinated, "coordinator") == ["list_claims", "resolve_case"]
+    for forge in (plain, coordinated):
+        forge.db.close()

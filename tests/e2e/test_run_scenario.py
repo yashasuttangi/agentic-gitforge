@@ -185,3 +185,42 @@ def test_claim_wait_scenario(git_repo: Path, tmp_path: Path) -> None:
     pricing = (git_repo / "shop/pricing.py").read_text()
     assert "unit_price must be non-negative" in pricing and "# bulk discount" in pricing
     assert forge.claims.active_claims() == {}
+
+
+def test_deadlock_coordinator_scenario(git_repo: Path, tmp_path: Path) -> None:
+    """ADR 0015, layer 2: a wait that would deadlock goes to the coordinator, whose decision
+    unblocks both agents; both changes land."""
+    from gitforge.events.models import (
+        CoordinationDecided,
+        CoordinatorMessageDelivered,
+        DeadlockDetected,
+    )
+
+    run_file = prepare_scenario("deadlock-coordinator", git_repo, tmp_path)
+    forge = Forge(load_run_config(run_file), run_id="e2e")
+    summary = forge.run()
+    logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2", "coordinator")}
+    assert summary.agent_returncodes == {"dev-1": 0, "dev-2": 0}, logs
+    assert (summary.merges_accepted, summary.merges_rejected, summary.errors) == (2, 0, 0), logs
+    assert summary.incomplete == {}
+
+    [deadlock] = forge.collector.of(DeadlockDetected)
+    assert (deadlock.agent_id, deadlock.cycle) == ("dev-2", ["dev-2", "dev-1"])
+    [decided] = forge.collector.of(CoordinationDecided)
+    assert decided.decided_by == "coordinator"
+    assert decided.releases == ["dev-2:shop/pricing.py::calculate_tax"]
+    assert "Decision recorded for case-1" in logs["coordinator"]
+    prompt = (forge.run_dir / "case-1.md").read_text()
+    assert "dev-2 cannot wait for `shop/pricing.py::calculate_price`" in prompt
+
+    assert "COORDINATOR (case-1): dev-1 goes first" in logs["dev-2"]
+    assert "Instruction: Leave calculate_tax to dev-1." in logs["dev-2"]
+    [delivered] = forge.collector.of(CoordinatorMessageDelivered)
+    assert (delivered.agent_id, delivered.case_id) == ("dev-1", "case-1")
+    calls = list(read_calls(run_log_path(git_repo, "e2e", "dev-1")))
+    assert "You now hold calculate_tax too." in (calls[-1].injected or "")
+
+    pricing = (git_repo / "shop/pricing.py").read_text()
+    for change in ("exempt: bool = False", "# bulk discount", "unit_price must be non-negative"):
+        assert change in pricing
+    assert forge.claims.active_claims() == {}

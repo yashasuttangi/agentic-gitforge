@@ -1,0 +1,23 @@
+steps:
+  - prompt: Add an exempt flag to calculate_tax and a bulk discount. Here is the pricing module.
+    files: [shop/pricing.py]
+  - claim: {file: shop/pricing.py, entity: calculate_price}
+  - signal: dev-1-claimed
+  - wait: dev-2-claimed
+  - signal: dev-1-waiting
+  - call:
+      tool: wait_for_release
+      arguments: {file_path: shop/pricing.py, entity_name: calculate_tax}
+      expect: GRANTED                     # the coordinator takes it away from dev-2
+  - edit:
+      file: shop/pricing.py
+      old: "def calculate_tax(amount: float, region: str) -> float:\n    \"\"\"Sales tax owed on `amount` in `region`.\"\"\"\n"
+      new: "def calculate_tax(amount: float, region: str, exempt: bool = False) -> float:\n    \"\"\"Sales tax owed on `amount` in `region` (none when `exempt`).\"\"\"\n    if exempt:\n        return 0.0\n"
+  - edit:
+      file: shop/pricing.py
+      old: "    gross = unit_price * quantity\n"
+      new: "    gross = unit_price * quantity\n    if quantity >= 100:\n        gross *= 0.95  # bulk discount\n"
+  - prompt: Both changes are made.        # carries the coordinator's instruction for dev-1
+  - submit: {message: Exempt flag and bulk discount, expect: ACCEPTED}
+  - release: {file: shop/pricing.py, entity: calculate_price}
+  - release: {file: shop/pricing.py, entity: calculate_tax}

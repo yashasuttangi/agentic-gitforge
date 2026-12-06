@@ -14,6 +14,8 @@ from gitforge.events.models import (
     AgentExited,
     ClaimAcquired,
     ClaimRejected,
+    ClaimWaitEnded,
+    CoordinationDecided,
     Event,
     MergeAccepted,
     MergeConflictDetected,
@@ -22,6 +24,7 @@ from gitforge.events.models import (
     NoticeDelivered,
     ResolverFinished,
     StalenessKind,
+    WaitOutcome,
 )
 from gitforge.issues.models import Issue, Plan
 from gitforge.verify.screenshots import Screenshot
@@ -117,6 +120,10 @@ def collect(
         "resolved by the resolver": sum(
             1 for e in dev if isinstance(e, ResolverFinished) and e.resolved
         ),
+        "claims waited for": sum(
+            1 for e in dev if isinstance(e, ClaimWaitEnded) and e.outcome is WaitOutcome.GRANTED
+        ),
+        "coordinator decisions": sum(1 for e in dev if isinstance(e, CoordinationDecided)),
     }
     calls = [e for e in [*dev, *qa] if isinstance(e, ModelCallLogged)]
 

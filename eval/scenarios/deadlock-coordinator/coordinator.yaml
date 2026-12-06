@@ -1,0 +1,12 @@
+# Stands in for the coordinator agent: the decision a model would make for this case.
+steps:
+  - call:
+      tool: resolve_case
+      arguments:
+        summary: dev-1 goes first with both functions; dev-2 builds on its change.
+        messages:
+          dev-1: You now hold calculate_tax too. Make both changes and submit.
+          dev-2: Leave calculate_tax to dev-1. Wait for calculate_price, then add your check on top of dev-1's version.
+        release:
+          - {agent: dev-2, entity: shop/pricing.py::calculate_tax}
+      expect: Decision recorded for case-1
