@@ -6,6 +6,7 @@ from typing import Any
 from gitforge.events.bus import EventBus
 from gitforge.events.models import (
     AgentExited,
+    AgentIncomplete,
     AgentStarted,
     ClaimAcquired,
     ClaimReleased,
@@ -102,6 +103,11 @@ class Recorder:
                 db.execute(
                     "UPDATE tasks SET status = ? WHERE run_id = ? AND agent_id = ?",
                     ("done" if event.returncode == 0 else "failed", run, event.agent_id),
+                )
+            case AgentIncomplete():
+                db.execute(
+                    "UPDATE agents SET status = 'incomplete' WHERE run_id = ? AND id = ?",
+                    (run, event.agent_id),
                 )
             case ModelCallPerceived():
                 for entity_id, version in event.context.items():

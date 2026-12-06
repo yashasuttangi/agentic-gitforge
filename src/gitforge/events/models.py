@@ -43,6 +43,15 @@ class AgentExited(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class AgentIncomplete(Event):
+    """An agent that should land work ended the run without any of it landed (e.g. it
+    stopped early, never submitted, or its last submission was rejected)."""
+
+    agent_id: str
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class ModelCallPerceived(Event):
     """The context set of one model call, computed before the call is forwarded."""
 

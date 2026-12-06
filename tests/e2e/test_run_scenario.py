@@ -57,6 +57,16 @@ def test_two_agent_collision_scenario(git_repo: Path, tmp_path: Path) -> None:
     ).read_text() + (forge.run_dir / "dev-2.log").read_text()
     assert summary.notices_delivered == 1
     assert summary.errors == 0
+    assert summary.incomplete == {  # neither calls submit_work
+        "dev-1": "it ended without submitting any work",
+        "dev-2": "it ended without submitting, and the work it left was not landed",
+    }
+    from gitforge.store.db import Database, default_db_path
+
+    db = Database(default_db_path(git_repo))
+    rows = db.query("SELECT DISTINCT status FROM agents WHERE run_id = 'e2e'")
+    assert [tuple(r) for r in rows] == [("incomplete",)]
+    db.close()
 
     first, second = read_calls(run_log_path(git_repo, "e2e", "dev-1"))
     assert first.injected is None
@@ -156,6 +166,7 @@ def test_claim_wait_scenario(git_repo: Path, tmp_path: Path) -> None:
     logs = {a: (forge.run_dir / f"{a}.log").read_text() for a in ("dev-1", "dev-2")}
     assert summary.agent_returncodes == {"dev-1": 0, "dev-2": 0}, logs
     assert (summary.merges_accepted, summary.merges_rejected, summary.errors) == (2, 0, 0)
+    assert summary.incomplete == {}
 
     [deferred] = forge.collector.of(ClaimReleaseDeferred)
     assert (deferred.agent_id, deferred.waiting) == ("dev-2", ["dev-1"])

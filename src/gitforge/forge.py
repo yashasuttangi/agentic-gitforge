@@ -13,7 +13,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from gitforge.entities.versions import VersionStore
 from gitforge.events.bus import EventBus, EventCollector
 from gitforge.events.models import (
     AgentExited,
+    AgentIncomplete,
     AgentStarted,
     ClaimAcquired,
     EngineError,
@@ -49,6 +50,7 @@ from gitforge.events.models import (
     RunStarted,
     StalenessDetected,
     WaitOutcome,
+    WorkSubmitted,
 )
 from gitforge.intent.claims import ClaimService, resolve_entity
 from gitforge.intent.coordinator import Coordinator, InMemoryCoordinator
@@ -100,6 +102,7 @@ class RunSummary:
     predicted: int
     merges_accepted: int
     merges_rejected: int
+    incomplete: dict[str, str] = field(default_factory=dict)  # agent id -> why
 
 
 def make_merge_engine(settings: MergeSettings, repo: Path, workdir: Path) -> MergeEngine:
@@ -160,6 +163,7 @@ class Forge:
         self.processes: dict[str, AgentProcess] = {}
         self.merge_queue: MergeQueue | None = None
         self.submissions: SubmissionService | None = None
+        self._left_work: set[str] = set()  # agents whose leftover work GitForge submitted
 
     # --- setup ----------------------------------------------------------------
 
@@ -355,6 +359,7 @@ class Forge:
             await self._wait_for_agents()
             if self.merge_queue is not None:
                 await asyncio.to_thread(self.merge_queue.drain)  # proxy stays up for the resolver
+            self._flag_incomplete()
         finally:  # also on Ctrl+C, which cancels this coroutine
             self.claims.cancel_all()  # no tool call may keep the server from stopping
             for process in self.processes.values():
@@ -393,6 +398,7 @@ class Forge:
             predicted=sum(1 for e in c.of(StalenessDetected) if e.kind == "predicted"),
             merges_accepted=len(c.of(MergeAccepted)),
             merges_rejected=len(c.of(MergeRejected)),
+            incomplete={e.agent_id: e.reason for e in c.of(AgentIncomplete)},
         )
 
     # --- internals --------------------------------------------------------------
@@ -409,13 +415,37 @@ class Forge:
                     self._submit_leftovers(agent_id)
             await asyncio.sleep(0.1)
 
+    def _flag_incomplete(self) -> None:
+        """After the merge queue drained: flag agents that submit work but landed none."""
+        c = self.collector
+        landed = {e.agent_id for e in c.of(MergeAccepted)}
+        submitted = {e.agent_id for e in c.of(WorkSubmitted)}
+        rejected = {e.agent_id for e in c.of(MergeRejected)}
+        for agent in self.config.agents:
+            if agent.id in landed or not self._submits_work(agent):
+                continue
+            if agent.id in self._left_work:
+                reason = "it ended without submitting, and the work it left was not landed"
+            elif agent.id in rejected:
+                reason = "its last submission was not landed"
+            elif agent.id in submitted:
+                reason = "its submission had nothing new to merge"
+            else:
+                reason = "it ended without submitting any work"
+            self.bus.publish(AgentIncomplete(agent_id=agent.id, reason=reason))
+
+    @staticmethod
+    def _submits_work(agent: AgentConfig) -> bool:
+        return agent.tools is None or SUBMIT_TOOL in agent.tools
+
     def _submit_leftovers(self, agent_id: str) -> None:
         """Queue work an agent left unsubmitted when it exited (its outcome is recorded).
         Only for roles that submit work: a QA or planning agent's edits never merge."""
         agent = next(a for a in self.config.agents if a.id == agent_id)
-        if agent.tools is not None and SUBMIT_TOOL not in agent.tools:
+        if not self._submits_work(agent):
             return
         if self.submissions is not None and self.submissions.has_unsubmitted_work(agent_id):
+            self._left_work.add(agent_id)
             self.submissions.submit_async(agent_id, f"Work left by {agent_id} when it exited")
 
     def _on_landed(self) -> None:

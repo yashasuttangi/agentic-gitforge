@@ -200,6 +200,8 @@ def print_summary(forge: "Forge", summary: "RunSummary") -> None:
     table.add_row("merges rejected", str(summary.merges_rejected))
     table.add_row("engine errors", str(summary.errors))
     console.print(table)
+    for agent_id, reason in summary.incomplete.items():
+        console.print(f"[yellow]Incomplete:[/] {agent_id} landed no work: {reason}.")
     console.print(f"Worktrees: {forge.worktrees.root}")
     console.print(f"Agent output: {forge.run_dir}")
 
