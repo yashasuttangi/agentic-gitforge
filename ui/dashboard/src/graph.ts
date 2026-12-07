@@ -54,6 +54,10 @@ export class GraphView {
         const id = `claim:${link.agent}|${link.entity}`;
         wanted.set(id, edge(id, link.agent, link.entity, "claim"));
       }
+      if (link.waiting) {
+        const id = `wait:${link.agent}|${link.entity}`;
+        wanted.set(id, edge(id, link.agent, link.entity, "wait"));
+      }
     }
     for (const entity of state.entities.values()) {
       if (!shown.has(entity.id) && !entity.conflict) continue;
@@ -183,6 +187,10 @@ function styles(): cytoscape.StylesheetJson {
     },
     { selector: "node.agent.exited", style: { opacity: 0.55 } },
     {
+      selector: "node.agent.incomplete",
+      style: { opacity: 0.7, "border-width": 3, "border-color": c.red },
+    },
+    {
       selector: "node.entity",
       style: {
         shape: "round-rectangle",
@@ -208,6 +216,16 @@ function styles(): cytoscape.StylesheetJson {
     },
     { selector: "edge.context", style: { "line-style": "dashed", "line-dash-pattern": [6, 4] } },
     { selector: "edge.claim", style: { width: 3, "line-color": c.claim } },
+    {
+      selector: "edge.wait",
+      style: {
+        "line-style": "dotted",
+        "line-color": c.amber,
+        width: 2.5,
+        "target-arrow-shape": "triangle",
+        "target-arrow-color": c.amber,
+      },
+    },
     { selector: "edge.amber", style: { "line-color": c.amber, width: 2.5 } },
     { selector: "edge.red", style: { "line-color": c.red, width: 2.5 } },
   ];

@@ -114,6 +114,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .line { width: 22px; border-top: 2px solid var(--muted); }
 .line.dashed { border-top-style: dashed; }
 .line.claim { border-top: 3px solid var(--claim); }
+.line.wait { border-top: 3px dotted var(--amber); }
 
 aside {
   width: 380px;

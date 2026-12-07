@@ -1,6 +1,7 @@
 // Event shapes streamed by the dashboard server (mirrors gitforge/events/models.py).
 
 export type StalenessKind = "predicted" | "pending" | "confirmed";
+export type WaitOutcome = "granted" | "already_held" | "timed_out" | "deadlock" | "cancelled";
 
 export interface RunInfo {
   id: string;
@@ -51,4 +52,19 @@ export interface Payloads {
   MergeAccepted: { submission_id: string; agent_id: string; commit: string; target_branch: string };
   MergeRejected: { submission_id: string; agent_id: string; reason: string; details: string };
   EngineError: { source: string; message: string };
+  AgentIncomplete: { agent_id: string; reason: string };
+  ClaimWaiting: { agent_id: string; entity_id: string; holders: string[]; position: number };
+  ClaimWaitEnded: { agent_id: string; entity_id: string; outcome: WaitOutcome; waited_ms: number };
+  ClaimReleaseDeferred: { agent_id: string; entity_id: string; waiting: string[] };
+  DeadlockDetected: { agent_id: string; entity_id: string; cycle: string[] };
+  CoordinationStarted: { case_id: string; agents: string[]; requests: string[] };
+  CoordinationDecided: {
+    case_id: string;
+    decided_by: string;
+    summary: string;
+    messages: Record<string, string>;
+    releases: string[];
+    grants: string[];
+  };
+  CoordinatorMessageDelivered: { agent_id: string; call_id: string; case_id: string };
 }

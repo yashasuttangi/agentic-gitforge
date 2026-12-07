@@ -2,7 +2,7 @@
 
 import type { LoggedEvent, Payloads, RunInfo, StalenessKind } from "./types";
 
-export type AgentStatus = "running" | "exited";
+export type AgentStatus = "running" | "exited" | "incomplete";
 export type Tone = "info" | "warn" | "bad" | "good";
 export type EntityTone = "normal" | "amber" | "red";
 export type MergeStatus = "queued" | "conflict" | "testing" | "accepted" | "rejected";
@@ -20,6 +20,7 @@ export interface Link {
   entity: string;
   context: boolean;
   claim: boolean;
+  waiting: boolean; // the agent waits for another agent's claim on it
   staleness?: StalenessKind;
   warned: boolean; // a notice about it reached the agent
 }
@@ -59,7 +60,9 @@ export class DashboardState {
   readonly links = new Map<string, Link>();
   readonly merges = new Map<string, Merge>();
   readonly feed: FeedItem[] = [];
-  readonly counters = { calls: 0, notices: 0, claims: 0, accepted: 0, rejected: 0 };
+  readonly counters = {
+    calls: 0, notices: 0, claims: 0, waits: 0, decisions: 0, accepted: 0, rejected: 0,
+  };
   lastEventId = 0;
 
   apply(event: LoggedEvent): void {
@@ -94,14 +97,14 @@ export class DashboardState {
     let link = this.links.get(key);
     if (!link) {
       this.entity(entity);
-      link = { agent, entity, context: false, claim: false, warned: false };
+      link = { agent, entity, context: false, claim: false, waiting: false, warned: false };
       this.links.set(key, link);
     }
     return link;
   }
 
   prune(link: Link): void {
-    if (!link.context && !link.claim) this.links.delete(linkKey(link.agent, link.entity));
+    if (!link.context && !link.claim && !link.waiting) this.links.delete(linkKey(link.agent, link.entity));
   }
 
   log(ts: string, text: string, tone: Tone = "info"): void {
@@ -223,5 +226,45 @@ const HANDLERS: Partial<Handlers> = {
   },
   EngineError(s, p, ts) {
     s.log(ts, `engine error in ${p.source}: ${p.message}`, "bad");
+  },
+  AgentIncomplete(s, p, ts) {
+    const agent = s.agents.get(p.agent_id);
+    if (agent) agent.status = "incomplete";
+    s.log(ts, `${p.agent_id} landed no work: ${p.reason}`, "bad");
+  },
+  ClaimWaiting(s, p, ts) {
+    s.link(p.agent_id, p.entity_id).waiting = true;
+    const place = p.position > 1 ? ` (#${p.position} in line)` : "";
+    s.log(ts, `${p.agent_id} waits for ${shortName(p.entity_id)} held by ${p.holders.join(", ")}${place}`, "warn");
+  },
+  ClaimWaitEnded(s, p, ts) {
+    const link = s.links.get(linkKey(p.agent_id, p.entity_id));
+    if (link) {
+      link.waiting = false;
+      s.prune(link);
+    }
+    if (p.outcome === "granted") {
+      s.counters.waits += 1;
+      s.log(ts, `${p.agent_id} got ${shortName(p.entity_id)} after ${(p.waited_ms / 1000).toFixed(1)}s`, "good");
+    } else if (p.outcome === "timed_out") {
+      s.log(ts, `${p.agent_id} stopped waiting for ${shortName(p.entity_id)} (timed out)`, "warn");
+    }
+  },
+  ClaimReleaseDeferred(s, p, ts) {
+    s.log(ts, `${p.agent_id} keeps ${shortName(p.entity_id)} until its change lands (${p.waiting.join(", ")} waiting)`);
+  },
+  DeadlockDetected(s, p, ts) {
+    s.log(ts, `deadlock: ${[...p.cycle, p.cycle[0]].join(" → ")} over ${shortName(p.entity_id)}`, "bad");
+  },
+  CoordinationStarted(s, p, ts) {
+    s.log(ts, `coordinator started on ${p.case_id} (${p.agents.join(", ")})`, "warn");
+  },
+  CoordinationDecided(s, p, ts) {
+    s.counters.decisions += 1;
+    const by = p.decided_by === "coordinator" ? "" : ` (${p.decided_by})`;
+    s.log(ts, `${p.case_id} decided${by}: ${p.summary}`, p.decided_by === "coordinator" ? "good" : "warn");
+  },
+  CoordinatorMessageDelivered(s, p, ts) {
+    s.log(ts, `${p.agent_id} received the coordinator's instruction (${p.case_id})`);
   },
 };

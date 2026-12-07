@@ -87,3 +87,34 @@ test("unknown events are ignored and the feed is bounded", () => {
   assert.equal(state.feed.length, FEED_LIMIT);
   assert.equal(state.lastEventId, nextId);
 });
+
+test("waits draw an edge until the claim is handed over", () => {
+  const state = fold(
+    ["ClaimAcquired", { agent_id: "dev-2", entity_id: PRICE }],
+    ["ClaimWaiting", { agent_id: "dev-1", entity_id: PRICE, holders: ["dev-2"], position: 1 }],
+  );
+  assert.equal(state.link("dev-1", PRICE).waiting, true);
+  state.apply(event("ClaimReleaseDeferred", { agent_id: "dev-2", entity_id: PRICE, waiting: ["dev-1"] }));
+  state.apply(event("ClaimWaitEnded", { agent_id: "dev-1", entity_id: PRICE, outcome: "granted", waited_ms: 2500 }));
+  assert.equal(state.links.has(linkKey("dev-1", PRICE)), false);
+  assert.equal(state.counters.waits, 1);
+  assert.match(state.feed.at(-1)?.text ?? "", /dev-1 got calculate_price after 2\.5s/);
+});
+
+test("deadlocks, coordinator decisions and incomplete agents are reported", () => {
+  const state = fold(
+    ["AgentStarted", { agent_id: "dev-1", role: "dev", branch: "b" }],
+    ["DeadlockDetected", { agent_id: "dev-2", entity_id: PRICE, cycle: ["dev-2", "dev-1"] }],
+    ["CoordinationStarted", { case_id: "case-1", agents: ["dev-1", "dev-2"], requests: ["r1"] }],
+    ["CoordinationDecided", {
+      case_id: "case-1", decided_by: "coordinator", summary: "dev-1 goes first",
+      messages: {}, releases: [], grants: [],
+    }],
+    ["AgentIncomplete", { agent_id: "dev-1", reason: "it ended without submitting any work" }],
+  );
+  const texts = state.feed.map((item) => item.text);
+  assert.ok(texts.includes("deadlock: dev-2 → dev-1 → dev-2 over calculate_price"));
+  assert.ok(texts.includes("case-1 decided: dev-1 goes first"));
+  assert.equal(state.counters.decisions, 1);
+  assert.equal(state.agents.get("dev-1")?.status, "incomplete");
+});

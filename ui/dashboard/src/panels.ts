@@ -11,11 +11,13 @@ const STATUS_LABEL: Record<Merge["status"], string> = {
 };
 
 export function renderCounters(root: HTMLElement, state: DashboardState): void {
-  const { calls, notices, claims, accepted, rejected } = state.counters;
+  const { calls, notices, claims, waits, decisions, accepted, rejected } = state.counters;
   const items: [string, number][] = [
     ["model calls", calls],
     ["notices", notices],
     ["claims", claims],
+    ["waits", waits],
+    ["decisions", decisions],
     ["merged", accepted],
     ["rejected", rejected],
   ];
