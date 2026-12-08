@@ -69,8 +69,16 @@ class ModelCallLogged(Event):
     call_id: str
     log_path: str
     status_code: int
-    input_tokens: int
+    input_tokens: int  # uncached prompt tokens only
     output_tokens: int
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
+    model: str = ""
+    cost_usd: float | None = None  # None: the model's price is unknown
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.input_tokens + self.cache_write_tokens + self.cache_read_tokens
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -70,7 +70,9 @@ from gitforge.proxy.app import create_app
 from gitforge.proxy.calllog import CallLogWriter
 from gitforge.proxy.fake_upstream import FAKE_UPSTREAM_URL, fake_upstream_transport
 from gitforge.proxy.inject import StalenessHook
+from gitforge.proxy.pricing import UsageTotals
 from gitforge.proxy.providers import get_adapter
+from gitforge.proxy.providers.base import Usage
 from gitforge.serving import EmbeddedServer, embedded_config, start, stop
 from gitforge.staleness.engine import StalenessEngine
 from gitforge.store.db import Database, default_db_path
@@ -106,6 +108,7 @@ class RunSummary:
     merges_accepted: int
     merges_rejected: int
     incomplete: dict[str, str] = field(default_factory=dict)  # agent id -> why
+    usage: UsageTotals = field(default_factory=UsageTotals)  # tokens and cost of the run
 
 
 def make_merge_engine(settings: MergeSettings, repo: Path, workdir: Path) -> MergeEngine:
@@ -420,6 +423,7 @@ class Forge:
             merges_accepted=len(c.of(MergeAccepted)),
             merges_rejected=len(c.of(MergeRejected)),
             incomplete={e.agent_id: e.reason for e in c.of(AgentIncomplete)},
+            usage=usage_totals(c.of(ModelCallLogged)),
         )
 
     # --- internals --------------------------------------------------------------
@@ -517,6 +521,19 @@ class Forge:
             self.engine.record_change(
                 change.agent_id, change.entity_id, change.base_version, change.new_version
             )
+
+
+def usage_totals(calls: Sequence[ModelCallLogged]) -> UsageTotals:
+    totals = UsageTotals()
+    for call in calls:
+        usage = Usage(
+            input_tokens=call.input_tokens,
+            output_tokens=call.output_tokens,
+            cache_creation_input_tokens=call.cache_write_tokens,
+            cache_read_input_tokens=call.cache_read_tokens,
+        )
+        totals.add(usage, call.cost_usd)
+    return totals
 
 
 def with_roles(config: RunConfig) -> RunConfig:

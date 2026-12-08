@@ -101,6 +101,11 @@ def _update_usage(usage: Usage, data: Any) -> None:
         value = data.get(field)
         if isinstance(value, int):
             setattr(usage, field, value)
+    breakdown = data.get("cache_creation")  # cache writes by TTL
+    if isinstance(breakdown, dict) and isinstance(breakdown.get("ephemeral_1h_input_tokens"), int):
+        usage.cache_write_1h_tokens = breakdown["ephemeral_1h_input_tokens"]
+    if isinstance(data.get("speed"), str):
+        usage.speed = data["speed"]
 
 
 class AnthropicStreamAccumulator:

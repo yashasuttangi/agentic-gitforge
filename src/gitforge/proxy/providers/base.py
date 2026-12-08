@@ -8,10 +8,19 @@ JSON = dict[str, Any]
 
 @dataclass
 class Usage:
+    """Token usage of one call. ``input_tokens`` is only the uncached part of the prompt;
+    the prompt also includes the cache writes and reads (see :attr:`prompt_tokens`)."""
+
     input_tokens: int = 0
     output_tokens: int = 0
-    cache_creation_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0  # cache writes, both TTLs
     cache_read_input_tokens: int = 0
+    cache_write_1h_tokens: int = 0  # the part of the cache writes with the 1-hour TTL
+    speed: str = ""  # "fast" for fast mode
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.input_tokens + self.cache_creation_input_tokens + self.cache_read_input_tokens
 
 
 class StreamAccumulator(Protocol):

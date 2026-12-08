@@ -47,12 +47,15 @@ def test_records_run_agents_calls_and_changes() -> None:
     bus.publish(ModelCallPerceived(agent_id="A", call_id="c1", context={"e": "v1", "f": "v9"}))
     bus.publish(
         ModelCallLogged(agent_id="A", call_id="c1", log_path="/l.jsonl", status_code=200,
-                        input_tokens=10, output_tokens=2)
+                        input_tokens=10, output_tokens=2, cache_write_tokens=3,
+                        cache_read_tokens=4, model="claude-haiku-5-5", cost_usd=0.5)
     )  # fmt: skip
     bus.publish(EntityChanged(agent_id="A", entity_id="e", base_version="v1", new_version="v2"))
 
     assert db.query("SELECT status FROM agents")[0][0] == "running"
-    assert db.query("SELECT tokens_in, tokens_out FROM model_calls")[0][:] == (10, 2)
+    row = db.query("SELECT tokens_in, tokens_out, cache_write_tokens, cache_read_tokens, model,"
+                   " cost FROM model_calls")[0]  # fmt: skip
+    assert tuple(row) == (10, 2, 3, 4, "claude-haiku-5-5", 0.5)
     assert db.query("SELECT COUNT(*) FROM context_entities WHERE call_id = 'c1'")[0][0] == 2
     assert db.query("SELECT new_version FROM changes")[0][0] == "v2"
 

@@ -1,5 +1,6 @@
 """`gitforge demo`: workspace creation and a full run."""
 
+import re
 import shutil
 import socket
 from pathlib import Path
@@ -55,6 +56,5 @@ def test_demo_command_runs_the_showcase(tmp_path: Path) -> None:
         env={"COLUMNS": "200"},
     )  # fmt: skip
     assert result.exit_code == 0, result.output
-    for row in ("merges accepted       │     3", "merges rejected       │     1",
-                "engine errors         │     0"):  # fmt: skip
-        assert row in result.output
+    for metric, value in (("merges accepted", 3), ("merges rejected", 1), ("engine errors", 0)):
+        assert re.search(rf"{metric}\s*│\s*{value}\s*│", result.output), metric

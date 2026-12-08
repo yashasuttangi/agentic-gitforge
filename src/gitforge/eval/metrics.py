@@ -34,12 +34,12 @@ from gitforge.events.models import (
     StalenessKind,
 )
 from gitforge.merge.queue import RejectReason
+from gitforge.proxy.pricing import PRICES as MODEL_PRICES
 
 # USD per million tokens (input, output), Anthropic first-party rates as of 2026-11.
-PRICES: dict[str, tuple[float, float]] = {
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-opus-5-5": (4.00, 20.00),
+PRICES: dict[str, tuple[float, float]] = {  # input, output per MTok (the fake model has no cache)
+    model: (MODEL_PRICES[model].input, MODEL_PRICES[model].output)
+    for model in ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
 }
 DEFAULT_PRICE_MODEL = "claude-haiku-5-5"
 

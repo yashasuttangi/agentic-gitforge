@@ -18,6 +18,7 @@ from gitforge.events.bus import EventBus
 from gitforge.events.models import CoordinatorMessageDelivered, ModelCallLogged, ModelCallPerceived
 from gitforge.perception.service import PerceptionService
 from gitforge.proxy.calllog import CallRecord
+from gitforge.proxy.pricing import call_cost
 from gitforge.proxy.providers.base import JSON, ProviderAdapter
 from gitforge.staleness.engine import StalenessEngine
 from gitforge.staleness.notices import render_notices
@@ -68,13 +69,19 @@ class StalenessHook:
         return "\n\n".join(blocks) or None
 
     def after_call(self, record: CallRecord, log_path: Path | None) -> None:
+        usage = record.usage
+        model = str((record.request or {}).get("model") or "")
         self._bus.publish(
             ModelCallLogged(
                 agent_id=record.agent_id,
                 call_id=record.id,
                 log_path=str(log_path) if log_path else "",
                 status_code=record.status_code,
-                input_tokens=record.usage.input_tokens,
-                output_tokens=record.usage.output_tokens,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cache_write_tokens=usage.cache_creation_input_tokens,
+                cache_read_tokens=usage.cache_read_input_tokens,
+                model=model,
+                cost_usd=call_cost(model, usage),
             )
         )

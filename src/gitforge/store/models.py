@@ -143,4 +143,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (run_id, criterion_id)
     );
     """,
+    # 6: token usage and cost per call (``tokens_in`` stays the uncached part of the prompt)
+    """
+    ALTER TABLE model_calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE model_calls ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE model_calls ADD COLUMN model TEXT;
+    """,
 ]

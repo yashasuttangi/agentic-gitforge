@@ -117,9 +117,12 @@ class Recorder:
                     )
             case ModelCallLogged():
                 db.execute(
-                    "INSERT OR REPLACE INTO model_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    "INSERT OR REPLACE INTO model_calls (id, run_id, agent_id, ts, log_path,"
+                    " status_code, tokens_in, tokens_out, cost, cache_write_tokens,"
+                    " cache_read_tokens, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (event.call_id, run, event.agent_id, event.ts, event.log_path,
-                     event.status_code, event.input_tokens, event.output_tokens),
+                     event.status_code, event.input_tokens, event.output_tokens, event.cost_usd,
+                     event.cache_write_tokens, event.cache_read_tokens, event.model or None),
                 )  # fmt: skip
             case EntityChanged():
                 db.execute(

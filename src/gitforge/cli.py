@@ -28,6 +28,7 @@ from gitforge.perception.matcher import LineMatcher
 from gitforge.perception.replay import CallContext, context_sets
 from gitforge.projects.cli import project_app
 from gitforge.proxy.calllog import read_calls
+from gitforge.proxy.pricing import PRICES_AS_OF, UsageTotals, call_cost, logged_usage
 from gitforge.serving import GRACEFUL_SHUTDOWN_S, cancel_on_sigterm
 from gitforge.store.db import default_db_path
 
@@ -116,11 +117,13 @@ def _context_json(result: CallContext) -> dict[str, object]:
 def _print_context(number: int, result: CallContext) -> None:
     call = result.call
     model = (call.request or {}).get("model", "?")
-    usage = call.usage
+    usage = logged_usage(call.usage, call.response)
+    cost = call_cost(str(model), usage)
     console.print(
         f"\n[bold]Call {number}[/] · {call.ts} · {model} · "
-        f"tokens in={usage.input_tokens} out={usage.output_tokens} · "
-        f"{len(result.matches)} entities"
+        f"tokens in={usage.input_tokens} cache write={usage.cache_creation_input_tokens} "
+        f"cache read={usage.cache_read_input_tokens} out={usage.output_tokens} · "
+        f"{'unpriced' if cost is None else f'${cost:.4f}'} · {len(result.matches)} entities"
     )
     if not result.matches:
         return
@@ -199,6 +202,14 @@ def print_summary(forge: "Forge", summary: "RunSummary") -> None:
     table.add_row("merges accepted", str(summary.merges_accepted))
     table.add_row("merges rejected", str(summary.merges_rejected))
     table.add_row("engine errors", str(summary.errors))
+    usage = summary.usage
+    table.add_row(
+        "prompt tokens",
+        f"{usage.prompt_tokens:,} ({usage.input_tokens:,} uncached, "
+        f"{usage.cache_write_tokens:,} cache writes, {usage.cache_read_tokens:,} cache reads)",
+    )
+    table.add_row("output tokens", f"{usage.output_tokens:,}")
+    table.add_row("cost (USD)", usage.describe_cost())
     console.print(table)
     for agent_id, reason in summary.incomplete.items():
         console.print(f"[yellow]Incomplete:[/] {agent_id} landed no work: {reason}.")
@@ -307,6 +318,45 @@ def demo(
 async def _serve_until_interrupted(repo: Path, port: int) -> None:
     """Serve the dashboard until Ctrl+C."""
     await serve_alongside(asyncio.sleep(0), default_db_path(repo), port=port, keep_open=True)
+
+
+@app.command()
+def usage(
+    repo: Annotated[Path, typer.Option(exists=True, file_okay=False)] = Path("."),
+    run: Annotated[str | None, typer.Option(help="Run id (default: the latest).")] = None,
+) -> None:
+    """Tokens and cost of a run, per agent, from its call logs."""
+    logs = repo / ".gitforge" / "logs"
+    files = sorted(logs.glob("*/*.jsonl"))
+    run_ids = sorted({f.stem for f in files})
+    if not run_ids:
+        raise typer.BadParameter(f"no call logs in {logs}")
+    run_id = run or run_ids[-1]
+    if run_id not in run_ids:
+        raise typer.BadParameter(f"no run {run_id!r}; runs: {', '.join(run_ids)}")
+    table = Table(title=f"Run {run_id}: tokens and cost", title_justify="left")
+    for column in ("Agent", "Calls", "Uncached in", "Cache writes", "Cache reads", "Output"):
+        table.add_column(column, justify="left" if column == "Agent" else "right")
+    table.add_column("Cost (USD)", justify="right")
+    total = UsageTotals()
+    for path in (f for f in files if f.stem == run_id):
+        agent = UsageTotals()
+        for call in read_calls(path):
+            call_usage = logged_usage(call.usage, call.response)
+            cost = call_cost(str((call.request or {}).get("model") or ""), call_usage)
+            agent.add(call_usage, cost)
+            total.add(call_usage, cost)
+        table.add_row(path.parent.name, *_usage_cells(agent))
+    table.add_row("[bold]total[/]", *_usage_cells(total))
+    console.print(table)
+    console.print(f"Anthropic API list prices as of {PRICES_AS_OF}; your Console's Usage page "
+                  "is the bill of record.")  # fmt: skip
+
+
+def _usage_cells(totals: UsageTotals) -> list[str]:
+    counts = (totals.calls, totals.input_tokens, totals.cache_write_tokens,
+              totals.cache_read_tokens, totals.output_tokens)  # fmt: skip
+    return [f"{n:,}" for n in counts] + [totals.describe_cost()]
 
 
 @app.command(name="dashboard")

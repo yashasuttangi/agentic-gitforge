@@ -94,6 +94,11 @@ def test_usage_from_response() -> None:
         {"usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 3}}
     )
     assert usage == Usage(input_tokens=10, output_tokens=5, cache_creation_input_tokens=3)
+    by_ttl = {"ephemeral_5m_input_tokens": 1, "ephemeral_1h_input_tokens": 2}
+    split = adapter.usage_from_response(
+        {"usage": {"cache_creation_input_tokens": 3, "speed": "fast", "cache_creation": by_ttl}}
+    )
+    assert (split.cache_write_1h_tokens, split.speed) == (2, "fast")
 
 
 def test_stream_accumulator_rebuilds_message() -> None:
