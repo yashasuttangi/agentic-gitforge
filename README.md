@@ -44,6 +44,11 @@ claims.
   on the target branch, the agent's next model call carries a notice with an entity-level diff.
 - **Claims and early warnings.** Agents claim entities through GitForge's MCP endpoint, with
   claims stored by Weave. Agents with that code in context are warned before it changes.
+- **Waiting and coordination.** An agent that finds an entity claimed calls
+  `wait_for_release`. It gets the claim once the holder's change has landed, with that change
+  merged into its workspace. A wait that would deadlock or times out goes to an optional
+  coordinator agent, which tells each agent involved what to do. Agents that end a run
+  without landed work are flagged as incomplete.
 - **Merge queue.** Agents call `submit_work`. GitForge merges one branch at a time with Weave,
   runs your tests, and lands only verified merges. Failures go back to the agent.
   Same-entity conflicts can go to a resolver agent.
@@ -129,6 +134,9 @@ proxy: {upstream: https://api.anthropic.com}
 merge:
   verify: [python, -m, pytest, -q]  # gate for every merge
   resolver: {preset: claude-code, model: claude-haiku-5-5}
+coordination:                     # optional
+  wait_timeout: 300               # seconds an agent waits for a claim
+  coordinator: {preset: claude-code, model: claude-haiku-5-5}   # deadlocks, long waits
 agents:
   - id: dev-1
     preset: claude-code
@@ -149,17 +157,20 @@ uv run gitforge clean --repo ../shop     # remove worktrees (agent branches are 
 ```
 
 The Claude Code preset connects each agent to GitForge's MCP endpoint
-(`http://127.0.0.1:8787/agents/<id>/mcp`, with tools `claim_entity`, `release_entity`,
-`list_claims` and `submit_work`). It loads only that MCP server, and tells the agent to claim
-before editing and to submit when done. Verified merges fast-forward the target branch,
-including your checkout if it is on that branch and clean. Ctrl+C stops a run cleanly.
+(`http://127.0.0.1:8787/agents/<id>/mcp`, with tools `claim_entity`, `wait_for_release`,
+`release_entity`, `list_claims`, `submit_work` and, with a coordinator, `request_coordination`).
+It loads only that MCP server. It tells the agent that it runs unattended, to claim before
+editing, to wait for claimed code instead of stopping, and to submit when done. Verified
+merges fast-forward the target branch, including your checkout if it is on that branch and
+clean. Each coordinator case's prompt is saved as `.gitforge/runs/<run>/case-N.md`. Ctrl+C
+stops a run cleanly. See [ADR 0015](docs/decisions/0015-waiting-and-coordination.md).
 
 The proxy can also run on its own: `uv run gitforge proxy`, then point an agent at
 `ANTHROPIC_BASE_URL=http://127.0.0.1:8787/agents/<id>`.
 
 More scripted scenarios are in [eval/scenarios/](eval/scenarios/). Each runs against a git copy
-of the sample shop: `two-agent-collision`, `predicted-claim`, `broken-merge` and
-`conflict-resolver`.
+of the sample shop: `two-agent-collision`, `predicted-claim`, `broken-merge`,
+`conflict-resolver`, `claim-wait` and `deadlock-coordinator`.
 
 ## Development
 

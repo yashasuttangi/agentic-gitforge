@@ -19,3 +19,4 @@ Number sequentially (`NNNN-short-title.md`). Supersede rather than rewrite old r
 | [0012](0012-forge-shell.md) | Forge shell: projects, issues with approved plans, roles, evidence PRs |
 | [0013](0013-ui-verification.md) | UI verification: before/after screenshots, SSIM diffs, evidence branch |
 | [0014](0014-desktop-app.md) | Desktop app: a Tauri window around the engine's own web UI |
+| [0015](0015-waiting-and-coordination.md) | Blocked agents wait for claims; a coordinator decides what waiting cannot |

@@ -138,10 +138,16 @@ gitforge/
 │   ├── intent/
 │   │   ├── coordinator.py      # Coordinator protocol + in-memory fake
 │   │   ├── weave.py            # Weave CLI wrapper (claims, setup, version pin)
-│   │   └── claims.py           # claim service: coordinator + events + engine
+│   │   └── claims.py           # claim service: coordinator + events + engine, wait queues
+│   ├── coordination/           # ADR 0015, layer 2
+│   │   ├── cases.py            # requests grouped into cases, decisions, fallbacks
+│   │   ├── runtime.py          # the coordinator agent in a run (worktree, prompt, tools)
+│   │   ├── prompt.py           # the case as the coordinator sees it
+│   │   ├── mailbox.py          # instructions injected into running agents' next call
+│   │   └── tools.py            # request_coordination / resolve_case
 │   ├── mcp/
 │   │   ├── server.py           # minimal MCP server (Streamable HTTP, JSON), pluggable tools
-│   │   └── tools.py            # claim_entity / release_entity / list_claims / submit_work
+│   │   └── tools.py            # claim / wait_for_release / release / list_claims / submit_work
 │   ├── staleness/
 │   │   ├── engine.py           # predicted / pending / confirmed, dedup
 │   │   └── notices.py          # notice rendering
@@ -151,7 +157,8 @@ gitforge/
 │   │   ├── resolver.py         # resolver agent for same-entity conflicts
 │   │   ├── landing.py          # careful fast-forward of the target branch
 │   │   ├── queue.py            # one-at-a-time merge queue
-│   │   └── submit.py           # agent submissions (commit, queue, report)
+│   │   ├── submit.py           # agent submissions (commit, queue, report)
+│   │   └── sync.py             # bring landed work into a waiter's worktree
 │   ├── verify/
 │   │   ├── tests.py            # run the target repo's tests (in a worktree, or on any ref)
 │   │   ├── screenshots.py      # start the app at two commits, Playwright before/after
@@ -427,6 +434,19 @@ The macOS arm64 app was built and smoke-tested locally (the sidecar starts, the 
 the app, and quitting stops the engine). Linux, Windows and macOS x86_64 build in CI, which
 first runs when the repo is pushed.
 
+### Phase 10 — Waiting and coordination (after the first real-model run)
+The first run with real Claude Code agents found that a refused claim was a dead end: the
+blocked agent asked a question nobody could answer and exited, recorded like a success.
+- [x] `wait_for_release`: FIFO wait queues per entity; the claim passes to the next waiter once the holder's change has landed, and the target branch is merged into the waiter's worktree
+- [x] Deadlock (wait cycle) detection and wait timeouts (`coordination.wait_timeout`)
+- [x] Agents told they run unattended; agents that land no work flagged `incomplete`
+- [x] Coordinator agent for deadlocks, long waits and `request_coordination`: cases of overlapping requests, one at a time; `resolve_case` decisions applied by GitForge; instructions injected into running agents
+- [x] Dashboard: wait edges, deadlocks, coordinator decisions, incomplete agents
+
+**Status:** built ([ADR 0015](docs/decisions/0015-waiting-and-coordination.md)). Tested end to
+end with scripted agents (`eval/scenarios/claim-wait`, `eval/scenarios/deadlock-coordinator`).
+The re-run of the real two-agent test with these layers is still to be done.
+
 ---
 
 ## 9. Week 1 checklist
@@ -490,6 +510,7 @@ Do these before writing much code. Each one can change the design.
 | Notice overload | Too many notices confuse agents | Notify only when the change touches what the agent saw; tune thresholds |
 | Weave maturity | Young project; claim tools are experimental (exit codes, short names, unchecked release) | Pinned 0.7.1; `WeaveCoordinator` checks ownership and parses output; in-memory fallback |
 | Scope | Project too big to finish | Release after every phase; two agents until phase 6 |
+| Agents and coordination | Real models may not wait, may ignore a coordinator's instruction, or a coordinator may decide badly | Unattended instructions; deterministic fallbacks; every case's prompt saved; ignored instructions surface as merge conflicts or `incomplete` agents; measure with real runs |
 
 ---
 

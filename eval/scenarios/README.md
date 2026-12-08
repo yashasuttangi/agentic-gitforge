@@ -50,5 +50,7 @@ uv run gitforge run eval/scenarios/<name>/run.yaml --open
 | `predicted-claim` | A *predicted* warning: dev-2's claim reaches dev-1 before the write. |
 | `broken-merge` | A merge rejected by the tests, the failure sent back, the fix landed. |
 | `conflict-resolver` | A same-entity conflict resolved by the resolver agent. |
+| `claim-wait` | A refused claim waited for: the claim passes on once the holder's change lands. |
+| `deadlock-coordinator` | A deadlock between two waiting agents, settled by the coordinator. |
 
 `gitforge demo` (see the top-level README) combines these into one paced showcase.
