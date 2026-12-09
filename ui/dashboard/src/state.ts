@@ -62,6 +62,7 @@ export class DashboardState {
   readonly feed: FeedItem[] = [];
   readonly counters = {
     calls: 0, notices: 0, claims: 0, waits: 0, decisions: 0, accepted: 0, rejected: 0,
+    tokens: 0, cost: 0, unpriced: 0,
   };
   lastEventId = 0;
 
@@ -145,6 +146,12 @@ const HANDLERS: Partial<Handlers> = {
       }
     }
     for (const entity of Object.keys(p.context)) s.link(p.agent_id, entity).context = true;
+  },
+  ModelCallLogged(s, p) {
+    s.counters.tokens +=
+      p.input_tokens + (p.cache_write_tokens ?? 0) + (p.cache_read_tokens ?? 0) + p.output_tokens;
+    if (typeof p.cost_usd === "number") s.counters.cost += p.cost_usd;
+    else s.counters.unpriced += 1;
   },
   ClaimAcquired(s, p, ts) {
     s.counters.claims += 1;

@@ -64,11 +64,12 @@ class Evidence:
     test_command: list[str]
     coordination: dict[str, int]
     model_calls: int
-    tokens: int
+    tokens: int  # prompt (uncached, cache writes, cache reads) and output
     runs: list[str]
     problems: list[str] = field(default_factory=list)
     screenshots: list[Screenshot] = field(default_factory=list)
     ui_error: str = ""  # why screenshots could not be taken
+    cost_usd: float = 0.0  # of the calls to priced models
 
     @property
     def ready(self) -> bool:
@@ -155,11 +156,12 @@ def collect(
         test_command,
         coordination,
         len(calls),
-        sum(e.input_tokens + e.output_tokens for e in calls),
+        sum(e.prompt_tokens + e.output_tokens for e in calls),
         runs,
         problems,
         list(screenshots or []),
         ui_error,
+        cost_usd=sum(e.cost_usd or 0.0 for e in calls),
     )
 
 
@@ -243,7 +245,7 @@ def to_markdown(e: Evidence, image_url: Callable[[str], str] | None = None) -> s
         "### Coordination",
         "",
         ", ".join(f"{name}: {count}" for name, count in e.coordination.items()) + ".",
-        f"Model calls: {e.model_calls} ({e.tokens:,} tokens).",
+        f"Model calls: {e.model_calls} ({e.tokens:,} tokens, ${e.cost_usd:.4f}).",
         "",
         f"Runs: {', '.join(f'`{r}`' for r in e.runs)}. "
         "Replay them with `gitforge dashboard` in the project.",

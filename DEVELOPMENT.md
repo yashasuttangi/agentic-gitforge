@@ -445,7 +445,15 @@ blocked agent asked a question nobody could answer and exited, recorded like a s
 
 **Status:** built ([ADR 0015](docs/decisions/0015-waiting-and-coordination.md)). Tested end to
 end with scripted agents (`eval/scenarios/claim-wait`, `eval/scenarios/deadlock-coordinator`).
-The re-run of the real two-agent test with these layers is still to be done.
+Re-run with two real Claude Code agents (`claude-haiku-5-5`, both changing `calculate_price`):
+dev-1's claim was refused, it called `wait_for_release`, got the claim 0.1 s after dev-2's
+merge landed (5.2 s of waiting), and built its change on top; both merges landed, nobody was
+incomplete, and the coordinator was never needed. The run cost $0.016.
+
+### Token and cost tracking (after the re-run)
+- [x] Every call records uncached input, cache writes (by TTL), cache reads, output, model and cost
+- [x] Dated price table (`proxy/pricing.py`): per-model cache-read rates, Haiku 5.5's long-prompt rate card, fast mode; unknown models counted as unpriced
+- [x] Run summary, `gitforge usage` (any past run, from its logs), `gitforge inspect`, the dashboard and the issue evidence show tokens and cost
 
 ---
 
@@ -483,7 +491,7 @@ Do these before writing much code. Each one can change the design.
 - Hard spending cap on the API account, set before the first run.
 - Cheap model for all development; stronger model only for final evaluation runs, if at all.
 - Prefer fake agents and replayed logs; call real models only when behavior must be real.
-- Log tokens and cost per model call; show running cost on the dashboard.
+- Log tokens and cost per model call; show running cost on the dashboard (done: `gitforge usage`, run summary, dashboard; list prices dated in `proxy/pricing.py`, the Console's Usage page is the bill of record).
 - Expected total through phase 6: roughly $50–130.
 
 ---

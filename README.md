@@ -153,6 +153,7 @@ uv run gitforge init --repo ../shop      # Weave merge driver (tracked files unt
 uv run gitforge run my-run.yaml --open   # agents + live dashboard
 uv run gitforge claims --repo ../shop    # active claims
 uv run gitforge inspect ../shop/.gitforge/logs/dev-1/<run>.jsonl --repo ../shop
+uv run gitforge usage --repo ../shop     # tokens and cost of the latest run, per agent
 uv run gitforge clean --repo ../shop     # remove worktrees (agent branches are kept)
 ```
 

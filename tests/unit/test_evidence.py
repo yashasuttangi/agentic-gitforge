@@ -32,6 +32,9 @@ DEV: list[Event] = [
         status_code=200,
         input_tokens=100,
         output_tokens=5,
+        cache_write_tokens=20,
+        cache_read_tokens=30,
+        cost_usd=0.0125,
     ),
 ]
 
@@ -46,7 +49,8 @@ def evidence(verdicts: dict[str, Verdict], tests: VerificationResult = PASSED): 
 
 def test_ready_report() -> None:
     e = evidence({"AC1": Verdict("pass", "ran it", "qa"), "AC2": Verdict("pass", "read it", "qa")})
-    assert e.ready and e.coordination["claims"] == 1 and e.tokens == 105
+    assert e.ready and e.coordination["claims"] == 1 and e.tokens == 155
+    assert "Model calls: 1 (155 tokens, $0.0125)." in to_markdown(e)
     assert [(t.accepted, t.rejected) for t in e.tasks] == [(1, ["tests failed"]), (1, [])]
     text = to_markdown(e)
     assert "✅ Ready for review" in text and "[gh-4](https://x/issues/4)" in text

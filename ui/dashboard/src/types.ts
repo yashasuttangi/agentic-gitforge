@@ -27,6 +27,16 @@ export interface Payloads {
   AgentStarted: { agent_id: string; role: string; branch: string };
   AgentExited: { agent_id: string; returncode: number };
   ModelCallPerceived: { agent_id: string; call_id: string; context: Record<string, string> };
+  ModelCallLogged: {
+    agent_id: string;
+    call_id: string;
+    model: string;
+    input_tokens: number;
+    output_tokens: number;
+    cache_write_tokens?: number; // absent in runs recorded before cost tracking
+    cache_read_tokens?: number;
+    cost_usd?: number | null;
+  };
   ClaimAcquired: { agent_id: string; entity_id: string };
   ClaimReleased: { agent_id: string; entity_id: string };
   ClaimRejected: { agent_id: string; entity_id: string; holders: string[] };

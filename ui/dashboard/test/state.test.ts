@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { formatCost, formatTokens } from "../src/panels";
 import { DashboardState, FEED_LIMIT, linkKey } from "../src/state";
 import type { LoggedEvent } from "../src/types";
 
@@ -117,4 +118,27 @@ test("deadlocks, coordinator decisions and incomplete agents are reported", () =
   assert.ok(texts.includes("case-1 decided: dev-1 goes first"));
   assert.equal(state.counters.decisions, 1);
   assert.equal(state.agents.get("dev-1")?.status, "incomplete");
+});
+
+test("model calls add up tokens and cost", () => {
+  const state = fold(
+    ["ModelCallLogged", {
+      agent_id: "dev-1", call_id: "c1", model: "claude-haiku-5-5", input_tokens: 2,
+      output_tokens: 140, cache_write_tokens: 1969, cache_read_tokens: 23403, cost_usd: 0.0005,
+    }],
+    ["ModelCallLogged", {
+      agent_id: "dev-2", call_id: "c2", model: "scripted", input_tokens: 10, output_tokens: 5,
+      cost_usd: null,
+    }],
+  );
+  assert.equal(state.counters.tokens, 2 + 140 + 1969 + 23403 + 15);
+  assert.equal(state.counters.cost, 0.0005);
+  assert.equal(state.counters.unpriced, 1);
+});
+
+test("token and cost formatting", () => {
+  assert.equal(formatTokens(559195), "559k");
+  assert.equal(formatTokens(1234567), "1.2M");
+  assert.equal(formatCost(0.0156, 0), "$0.0156");
+  assert.equal(formatCost(12.5, 2), "$12.50+");
 });

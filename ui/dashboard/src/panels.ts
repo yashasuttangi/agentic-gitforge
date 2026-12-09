@@ -12,20 +12,35 @@ const STATUS_LABEL: Record<Merge["status"], string> = {
 
 export function renderCounters(root: HTMLElement, state: DashboardState): void {
   const { calls, notices, claims, waits, decisions, accepted, rejected } = state.counters;
-  const items: [string, number][] = [
-    ["model calls", calls],
-    ["notices", notices],
-    ["claims", claims],
-    ["waits", waits],
-    ["decisions", decisions],
-    ["merged", accepted],
-    ["rejected", rejected],
+  const items: [string, string][] = [
+    ["model calls", String(calls)],
+    ["tokens", formatTokens(state.counters.tokens)],
+    ["cost", formatCost(state.counters.cost, state.counters.unpriced)],
+    ["notices", String(notices)],
+    ["claims", String(claims)],
+    ["waits", String(waits)],
+    ["decisions", String(decisions)],
+    ["merged", String(accepted)],
+    ["rejected", String(rejected)],
   ];
   root.replaceChildren(
     ...items.map(([label, value]) =>
-      el("div", { class: "counter" }, el("strong", {}, String(value)), el("span", {}, label)),
+      el("div", { class: "counter" }, el("strong", {}, value), el("span", {}, label)),
     ),
   );
+}
+
+/** 559195 -> "559k"; 1234567 -> "1.2M". */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+  return String(tokens);
+}
+
+/** Dollars with enough digits for cheap runs; a "+" marks calls to unpriced models. */
+export function formatCost(dollars: number, unpriced: number): string {
+  const text = dollars < 1 ? `$${dollars.toFixed(4)}` : `$${dollars.toFixed(2)}`;
+  return unpriced > 0 ? `${text}+` : text;
 }
 
 export function renderMerges(root: HTMLElement, state: DashboardState): void {
