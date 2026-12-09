@@ -18,7 +18,10 @@ class LaunchContext:
 
 
 # Tools a Claude Code agent may use without prompting: file tools, tests, GitForge's MCP tools.
-FILE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash(python -m pytest:*)")
+# Agents run unattended, so a test command missing here is simply refused: real agents type
+# ``python3 -m pytest`` as often as ``python -m pytest``.
+TEST_COMMANDS = ("python -m pytest", "python3 -m pytest", "pytest")
+FILE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", *(f"Bash({c}:*)" for c in TEST_COMMANDS))
 CLAUDE_CODE_TOOLS = ",".join([*FILE_TOOLS, *(f"mcp__{SERVER_NAME}__{n}" for n in TOOL_NAMES)])
 
 

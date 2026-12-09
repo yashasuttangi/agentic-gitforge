@@ -22,6 +22,8 @@ def test_claude_code_preset() -> None:
     assert command[command.index("--allowedTools") + 1] == CLAUDE_CODE_TOOLS
     assert command[-2:] == ["--model", "m"]
     assert "mcp__gitforge__claim_entity" in CLAUDE_CODE_TOOLS
+    for test_command in ("python -m pytest", "python3 -m pytest", "pytest"):
+        assert f"Bash({test_command}:*)" in CLAUDE_CODE_TOOLS.split(",")
 
 
 def test_custom_command_placeholders() -> None:
