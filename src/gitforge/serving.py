@@ -8,13 +8,32 @@ GitForge: Ctrl+C cancels the run, whose cleanup stops agents and servers in orde
 import asyncio
 import contextlib
 import signal
-from collections.abc import Awaitable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from typing import Any
 
 import uvicorn
+from fastapi import FastAPI, Request, Response
 
 GRACEFUL_SHUTDOWN_S = 3
 """Upper bound on waiting for open connections (e.g. dashboard tabs) when stopping."""
+
+
+def revalidate_ui(app: FastAPI) -> None:
+    """Make browsers recheck the UI files (pages, app.js, style.css) on every load.
+
+    Without a Cache-Control header, browsers may reuse a cached app.js for hours, so after an
+    upgrade a page could load the new HTML with the old script and stylesheet and break. With
+    ``no-cache`` they revalidate each time; the ETag makes an unchanged file a cheap 304.
+    """
+
+    @app.middleware("http")
+    async def no_cache(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        if request.method == "GET" and "/api/" not in request.url.path:
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
 
 def embedded_config(app: Any, host: str, port: int) -> uvicorn.Config:

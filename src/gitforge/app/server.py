@@ -44,6 +44,7 @@ from gitforge.issues.pr import open_pr, prepare_pr
 from gitforge.issues.runs import run_issue
 from gitforge.issues.store import IssueStore
 from gitforge.projects.registry import Project, ProjectError, ProjectRegistry, load_settings
+from gitforge.serving import revalidate_ui
 from gitforge.store.db import default_db_path
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -63,6 +64,7 @@ def create_app_server(registry: ProjectRegistry | None = None, token: str | None
     app.state.token = token or secrets.token_urlsafe(24)
     app.state.jobs = jobs
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    revalidate_ui(app)
 
     @app.middleware("http")
     async def require_token(

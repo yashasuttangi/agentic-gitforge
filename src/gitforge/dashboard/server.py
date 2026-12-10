@@ -21,7 +21,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from gitforge.serving import EmbeddedServer, embedded_config, start, stop
+from gitforge.serving import EmbeddedServer, embedded_config, revalidate_ui, start, stop
 from gitforge.store.db import Database
 from gitforge.store.recorder import events_after, runs
 
@@ -35,6 +35,7 @@ DbOpener = Callable[[], Database | None]
 def create_dashboard_app(db_path: Path, poll_interval_s: float = 0.25) -> FastAPI:
     app = FastAPI(title="GitForge dashboard")
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    revalidate_ui(app)
 
     @app.get("/")
     async def index() -> FileResponse:

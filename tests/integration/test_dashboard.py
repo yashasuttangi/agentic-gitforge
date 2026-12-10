@@ -26,7 +26,10 @@ def test_static_ui_and_runs(tmp_path: Path) -> None:
     client = TestClient(create_dashboard_app(db_path))
     assert client.get("/api/runs").json() == []  # no database yet
     assert "GitForge" in client.get("/").text
-    assert client.get("/static/app.js").status_code == 200
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert script.headers["cache-control"] == "no-cache"  # never an old app.js after an upgrade
+    assert client.get("/").headers["cache-control"] == "no-cache"
 
     db = Database(db_path)
     record_run(db, "r1", ["dev-1"])
