@@ -7,7 +7,13 @@
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
-    <header><a class="brand" href="#/"><h1>GitForge</h1></a></header>
+    <header class="topbar">
+      <a class="brand" href="#/">
+        <span class="logo"></span>
+        <span class="brand-text"><span class="brand-name">GitForge</span><span class="brand-sub">Agentic git forge</span></span>
+      </a>
+      <button id="theme" class="icon-button" type="button" aria-label="Toggle light and dark mode"></button>
+    </header>
     <main id="app"><p class="muted">Loading…</p></main>
     <div id="toast" class="toast" role="alert" hidden></div>
     <script type="module" src="/static/app.js"></script>

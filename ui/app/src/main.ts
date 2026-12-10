@@ -1,7 +1,11 @@
 /** GitForge app: projects -> issues -> plan (approve) -> run -> evidence -> pull request. */
 
+import { animate } from "motion";
+
 import { Api, ApiError, projectPath, type IssueRow, type IssueView, type Job, type Project } from "./api";
+import { icon, type IconName } from "./icons";
 import { renderMarkdown, rewriteImages } from "./markdown";
+import { issueSteps, rowStatus, rowSteps, type StepState } from "./pipeline";
 import { href, parseRoute, type Route } from "./router";
 
 const api = Api.fromLocation(location);
@@ -22,42 +26,65 @@ function h(tag: string, attrs: Record<string, string | boolean | ((e: Event) => 
   return el;
 }
 
+const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 function showError(error: unknown): void {
-  toast.textContent = error instanceof ApiError || error instanceof Error ? error.message : String(error);
+  const message = error instanceof ApiError || error instanceof Error ? error.message : String(error);
+  toast.replaceChildren(icon("alert", 16), h("span", {}, message));
   toast.hidden = false;
   window.setTimeout(() => (toast.hidden = true), 8000);
 }
 
 async function act(button: HTMLButtonElement, work: () => Promise<unknown>): Promise<void> {
   button.disabled = true;
+  button.classList.add("busy");
   try {
     await work();
   } catch (error) {
     showError(error);
   } finally {
     button.disabled = false;
+    button.classList.remove("busy");
   }
 }
 
-function button(label: string, onClick: (b: HTMLButtonElement) => Promise<unknown>, kind = ""): HTMLButtonElement {
-  const b = h("button", { class: kind, type: "button" }, label) as HTMLButtonElement;
+function button(label: string, onClick: (b: HTMLButtonElement) => Promise<unknown>, kind = "", iconName?: IconName): HTMLButtonElement {
+  const b = h("button", { class: kind, type: "button" }, iconName ? icon(iconName, 15) : null, h("span", {}, label)) as HTMLButtonElement;
   b.addEventListener("click", () => void act(b, () => onClick(b)));
   return b;
 }
 
+function linkButton(label: string, url: string, iconName: IconName, kind = ""): HTMLElement {
+  return h("a", { class: `button ${kind}`, href: url }, icon(iconName, 15), h("span", {}, label));
+}
+
 function breadcrumb(...items: [string, Route | null][]): HTMLElement {
-  return h("nav", { class: "crumbs" }, ...items.flatMap(([label, route], i) => [
-    i ? h("span", { class: "sep" }, "/") : null,
-    route ? h("a", { href: href(route) }, label) : h("span", {}, label),
+  return h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, ...items.flatMap(([label, route], i) => [
+    i ? icon("chevron", 14, "sep") : null,
+    route ? h("a", { href: href(route) }, label) : h("span", { "aria-current": "page" }, label),
   ]));
+}
+
+function pageHead(title: string, subtitle: Child, ...actions: Child[]): HTMLElement {
+  return h("div", { class: "page-head" },
+    h("div", { class: "page-title" }, h("h1", {}, title), subtitle ? h("p", { class: "muted" }, subtitle) : null),
+    actions.some(Boolean) ? h("div", { class: "actions" }, ...actions) : null);
+}
+
+function card(title: string, iconName: IconName, ...children: Child[]): HTMLElement {
+  return h("section", { class: "card" }, h("h2", {}, icon(iconName, 16), title), ...children);
+}
+
+function stepIcon(state: StepState, fallback: IconName): IconName {
+  return state === "done" ? "check" : state === "failed" ? "x" : state === "active" ? "dot" : fallback;
 }
 
 /** Banner for a running job; polls it and re-renders the page when it ends. */
 function jobBanner(job: Job | null, project: string): HTMLElement | null {
   if (!job) return null;
-  const text = h("span", {}, `${job.title}: ${job.status}…`);
-  const banner = h("div", { class: "banner" }, h("span", { class: "spinner" }), text,
-    h("a", { href: href({ view: "dashboard", project }) }, "Watch live"));
+  const text = h("span", {}, h("b", {}, job.title), ` · ${job.status}…`);
+  const banner = h("div", { class: "banner" }, icon("spinner", 16, "spin"), text,
+    linkButton("Watch live", href({ view: "dashboard", project }), "dashboard", "small"));
   const token = renderToken;
   const poll = async (): Promise<void> => {
     if (token !== renderToken) return;
@@ -81,23 +108,28 @@ function jobBanner(job: Job | null, project: string): HTMLElement | null {
 
 async function projectsView(): Promise<HTMLElement> {
   const projects = await api.get<Project[]>("/api/projects");
-  const source = h("input", { placeholder: "https://github.com/owner/repo or /path/to/repo", required: true }) as HTMLInputElement;
-  const name = h("input", { placeholder: "name (optional)" }) as HTMLInputElement;
+  const source = h("input", { placeholder: "https://github.com/owner/repo or /path/to/repo", required: true, "aria-label": "Repository" }) as HTMLInputElement;
+  const name = h("input", { placeholder: "Name (optional)", "aria-label": "Project name" }) as HTMLInputElement;
   const add = button("Add project", async () => {
     const job = await api.post<Job>("/api/projects", { source: source.value, name: name.value || null });
     root.prepend(jobBanner(job, job.project) ?? "");
-  }, "primary");
+  }, "primary", "plus");
   return h("div", {},
-    breadcrumb(["Projects", null]),
-    h("section", { class: "card" }, h("h2", {}, "Add a project"),
-      h("p", { class: "muted" }, "A GitHub URL is cloned into ~/.gitforge/projects; a local path is registered in place."),
-      h("div", { class: "row" }, source, name, add)),
+    pageHead("Projects", "Repositories your agents work on. Pick one to plan and run issues."),
     projects.length
-      ? h("ul", { class: "list" }, ...projects.map((p) => h("li", {},
-          h("a", { href: href({ view: "project", project: p.name }), class: "title" }, p.name),
-          h("span", { class: "muted" }, p.url ?? p.path),
-          p.job ? h("span", { class: "badge running" }, p.job.title) : null)))
-      : h("p", { class: "muted" }, "No projects yet."));
+      ? h("ul", { class: "grid" }, ...projects.map((p) => h("li", {},
+          h("a", { class: "project-card", href: href({ view: "project", project: p.name }) },
+            h("span", { class: "project-icon" }, icon("folder", 20)),
+            h("span", { class: "project-text" },
+              h("strong", {}, p.name),
+              h("span", { class: "muted mono" }, p.url ?? p.path)),
+            p.job ? h("span", { class: "badge running" }, icon("spinner", 12, "spin"), p.job.title) : null,
+            icon("arrow", 16, "go")))))
+      : h("div", { class: "empty-state" }, icon("folder", 36), h("strong", {}, "No projects yet"),
+          h("span", { class: "muted" }, "Add a GitHub repository or a local clone below.")),
+    card("Add a project", "plus",
+      h("p", { class: "muted" }, "A GitHub URL is cloned into ~/.gitforge/projects; a local path is registered in place."),
+      h("div", { class: "row" }, source, name, add)));
 }
 
 async function projectView(project: string): Promise<HTMLElement> {
@@ -106,30 +138,38 @@ async function projectView(project: string): Promise<HTMLElement> {
     api.get<IssueRow[]>(projectPath(project, "/issues")),
   ]);
   const info = projects.find((p) => p.name === project);
-  const title = h("input", { placeholder: "Issue title", required: true }) as HTMLInputElement;
-  const body = h("textarea", { placeholder: "What should change, and why (Markdown)", rows: "3" }) as HTMLTextAreaElement;
+  const title = h("input", { placeholder: "Issue title", required: true, "aria-label": "Issue title" }) as HTMLInputElement;
+  const body = h("textarea", { placeholder: "What should change, and why (Markdown)", rows: "3", "aria-label": "Issue description" }) as HTMLTextAreaElement;
   return h("div", {},
     breadcrumb(["Projects", { view: "projects" }], [project, null]),
     jobBanner(info?.job ?? null, project),
-    h("div", { class: "actions" },
-      h("a", { class: "button", href: href({ view: "dashboard", project }) }, "Live dashboard"),
+    pageHead(project, info ? h("span", { class: "mono path", title: info.url ?? info.path }, info.url ?? info.path) : null,
+      linkButton("Live dashboard", href({ view: "dashboard", project }), "dashboard"),
       button("Pull GitHub issues", async () => {
         await api.post(projectPath(project, "/issues/pull"), {});
         void render();
-      })),
-    h("table", { class: "issues" },
-      h("thead", {}, h("tr", {}, ...["Issue", "Title", "Plan", "Evidence", "Pull request"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, ...issues.map((i) => h("tr", {},
-        h("td", {}, h("a", { href: href({ view: "issue", project, issue: i.id }) }, i.id)),
-        h("td", {}, i.title),
-        h("td", {}, i.plan ? h("span", { class: `badge ${i.plan}` }, i.plan) : "-"),
-        h("td", {}, i.evidence ? "yes" : "-"),
-        h("td", {}, i.pr ? h("a", { href: i.pr, target: "_blank", rel: "noreferrer" }, "open") : "-"))))),
-    h("section", { class: "card" }, h("h2", {}, "New local issue"), title, body,
-      button("Create", async () => {
+      }, "", "refresh")),
+    issues.length
+      ? h("ul", { class: "issue-list" }, ...issues.map((i) => issueRow(project, i)))
+      : h("div", { class: "empty-state" }, icon("list", 36), h("strong", {}, "No issues yet"),
+          h("span", { class: "muted" }, "Pull them from GitHub, or write one below.")),
+    card("New local issue", "edit", title, body,
+      button("Create issue", async () => {
         const created = await api.post<{ id: string }>(projectPath(project, "/issues"), { title: title.value, body: body.value });
         location.hash = href({ view: "issue", project, issue: created.id });
-      }, "primary")));
+      }, "primary", "plus")));
+}
+
+function issueRow(project: string, issue: IssueRow): HTMLElement {
+  const status = rowStatus(issue);
+  return h("li", {}, h("a", { class: "issue-row", href: href({ view: "issue", project, issue: issue.id }) },
+    h("span", { class: "issue-id mono" }, issue.id),
+    h("span", { class: "issue-title" }, issue.title),
+    h("span", { class: `row-status ${status.state}` }, status.text),
+    h("ol", { class: "mini-steps", "aria-label": "Progress" }, ...rowSteps(issue).map((s) =>
+      h("li", { class: s.state, title: `${s.label}: ${s.state}` }))),
+    issue.pr ? h("span", { class: "badge done" }, icon("pr", 12), "PR") : null,
+    icon("arrow", 16, "go")));
 }
 
 function dashboardView(project: string): HTMLElement {
@@ -148,68 +188,120 @@ async function issueView(project: string, issueId: string): Promise<HTMLElement>
     void render();
   };
 
-  const planSection = h("section", { class: "card" }, h("h2", {}, "Acceptance criteria and tasks"));
+  const stepIcons: Record<string, IconName> = { describe: "file", plan: "sparkles", approve: "check", run: "bot", pr: "pr" };
+  const pipeline = h("ol", { class: "pipeline", "aria-label": "Progress" }, ...issueSteps(view).map((s) =>
+    h("li", { class: `step ${s.state}` },
+      h("span", { class: "step-icon" }, icon(stepIcon(s.state, stepIcons[s.key] ?? "dot"), 16)),
+      h("span", { class: "step-text" }, h("b", {}, s.label), h("span", {}, s.hint)))));
+
+  const planSection = card("Acceptance criteria and tasks", "list");
   if (!plan) {
     planSection.append(
       h("p", { class: "muted" }, "The planner agent drafts criteria and tasks. Nothing runs until you approve them."),
-      button("Draft a plan", start("/plan"), "primary"));
+      h("div", { class: "actions" }, button("Draft a plan", start("/plan"), "primary", "sparkles")));
   } else {
     const status = plan.approved
-      ? `Approved by ${plan.approved_by} on ${plan.approved_at}`
+      ? `Approved by ${plan.approved_by} on ${new Date(plan.approved_at ?? "").toLocaleString()}`
       : plan.status === "approved" ? "Changed after approval: approve again" : "Draft: review, edit, approve";
-    const editor = h("textarea", { class: "code", rows: "14", spellcheck: "false" }, plan.text) as HTMLTextAreaElement;
+    const editor = h("textarea", { class: "code", rows: "14", spellcheck: "false", "aria-label": "Plan YAML" }, plan.text) as HTMLTextAreaElement;
     planSection.append(
-      h("p", {}, h("span", { class: `badge ${plan.approved ? "approved" : "draft"}` }, status)),
-      h("ol", { class: "criteria" }, ...plan.criteria.map((c) => h("li", {}, h("b", {}, c.id), " ", c.text))),
+      h("p", {}, h("span", { class: `badge ${plan.approved ? "done" : "draft"}` },
+        icon(plan.approved ? "check" : "edit", 12), status)),
+      h("h3", {}, "Acceptance criteria"),
+      h("ol", { class: "criteria" }, ...plan.criteria.map((c) => h("li", {}, h("span", { class: "tag" }, c.id), h("span", {}, c.text)))),
+      h("h3", {}, "Tasks"),
       h("ul", { class: "tasks" }, ...plan.tasks.map((t) => h("li", {},
-        h("b", {}, `${t.id} (${t.role})`), ` ${t.title}: ${t.intent} `, h("span", { class: "muted" }, t.criteria.join(", "))))),
-      h("details", {}, h("summary", {}, "Edit the plan (YAML)"), editor,
-        button("Save", async () => {
+        h("div", { class: "task-head" }, h("span", { class: "tag" }, t.id), h("b", {}, t.title), h("span", { class: "role" }, icon("bot", 12), t.role)),
+        h("p", { class: "muted" }, t.intent),
+        h("div", { class: "task-criteria" }, ...t.criteria.map((c) => h("span", { class: "tag soft" }, c)))))),
+      h("details", {}, h("summary", {}, icon("edit", 14), "Edit the plan (YAML)"), editor,
+        h("div", { class: "actions" }, button("Save", async () => {
           await api.put(base + "/plan", { text: editor.value });
           void render();
-        })),
+        }, "", "check"))),
       h("div", { class: "actions" },
-        !plan.approved && button("Approve", start("/approve"), "primary"),
-        plan.approved && button("Run", start("/run"), "primary"),
-        button("Re-plan", start("/plan", { force: true }))));
+        !plan.approved && button("Approve", start("/approve"), "primary", "check"),
+        plan.approved && button("Run the agents", start("/run"), "primary", "run"),
+        button("Re-plan", start("/plan", { force: true }), "", "refresh")));
   }
 
-  const evidenceSection = evidence && h("section", { class: "card evidence" },
-    h("div", { class: "md" }));
-  if (evidence && evidenceSection) {
-    const markdown = rewriteImages(evidence.markdown, (path) => api.fileUrl(project, issueId, path));
-    (evidenceSection.firstChild as HTMLElement).innerHTML = renderMarkdown(markdown);
+  let evidenceSection: HTMLElement | null = null;
+  if (evidence) {
+    const md = h("div", { class: "md" });
+    md.innerHTML = renderMarkdown(rewriteImages(evidence.markdown, (path) => api.fileUrl(project, issueId, path)));
+    evidenceSection = card("Evidence", "evidence", md);
   }
 
-  const prSection = h("section", { class: "card" }, h("h2", {}, "Pull request"));
-  if (issue.pr) prSection.append(h("p", {}, h("a", { href: issue.pr, target: "_blank", rel: "noreferrer" }, issue.pr)));
-  else if (!pr) prSection.append(h("p", { class: "muted" }, "Run the issue first; the evidence becomes the pull request."));
-  else if (pr.error) prSection.append(h("p", { class: "error" }, pr.error));
-  else {
+  const prSection = card("Pull request", "pr");
+  if (issue.pr) {
+    prSection.append(h("p", {}, linkButton(issue.pr, issue.pr, "external")));
+    prSection.querySelector("a")?.setAttribute("target", "_blank");
+  } else if (!pr) {
+    prSection.append(h("p", { class: "muted" }, "Run the issue first; the evidence becomes the pull request."));
+  } else if (pr.error) {
+    prSection.append(h("p", { class: "error" }, pr.error));
+  } else {
     const confirm = h("div", { class: "confirm", hidden: true },
-      h("p", {}, `This pushes ${pr.head} (and the screenshots branch, if any) to origin and opens a pull request on ${pr.repo ?? "GitHub"}.`),
-      button("Push and open the pull request", start("/pr", { confirm: true }), "danger"));
+      h("p", {}, icon("alert", 16), `This pushes ${pr.head} (and the screenshots branch, if any) to origin and opens a pull request on ${pr.repo ?? "GitHub"}.`),
+      button("Push and open the pull request", start("/pr", { confirm: true }), "danger", "push"));
     prSection.append(
-      h("p", {}, `${pr.title}: ${pr.head} into ${pr.base}`),
+      h("p", {}, h("b", {}, pr.title ?? ""), h("span", { class: "muted" }, " · "),
+        h("span", { class: "chip mono" }, icon("branch", 12), pr.head ?? ""), h("span", { class: "muted" }, " into "),
+        h("span", { class: "chip mono" }, pr.base ?? "")),
       h("pre", { class: "code" }, (pr.commands ?? []).map((c) => c.join(" ")).join("\n")),
-      button("Open pull request…", async () => {
+      h("div", { class: "actions" }, button("Open pull request…", async () => {
         confirm.hidden = false;
-      }),
+      }, "", "pr")),
       confirm);
   }
 
   const bodyEl = h("div", { class: "md" });
   bodyEl.innerHTML = renderMarkdown(issue.body || "_No description._");
+  const meta = h("span", { class: "meta" },
+    h("span", { class: "chip mono" }, issue.id),
+    issue.url ? h("a", { href: issue.url, target: "_blank", rel: "noreferrer", class: "chip" }, icon("external", 12), "GitHub") : h("span", { class: "chip" }, "local issue"),
+    ...issue.labels.map((label) => h("span", { class: "chip" }, label)));
   const page = h("div", {},
     breadcrumb(["Projects", { view: "projects" }], [project, { view: "project", project }], [issue.id, null]),
     jobBanner(view.job, project),
-    h("h1", {}, issue.title),
-    h("p", { class: "muted" }, issue.url ? h("a", { href: issue.url, target: "_blank", rel: "noreferrer" }, issue.url) : "local issue",
-      issue.labels.length ? ` · ${issue.labels.join(", ")}` : ""),
-    h("section", { class: "card" }, bodyEl),
+    pageHead(issue.title, meta),
+    pipeline,
+    card("Description", "file", bodyEl),
     planSection, evidenceSection, prSection);
   if (busy) page.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
   return page;
+}
+
+// --- theme ------------------------------------------------------------------------
+
+function setupTheme(): void {
+  const toggle = document.getElementById("theme");
+  const read = (): string | null => {
+    try {
+      return localStorage.getItem("gitforge-theme");
+    } catch {
+      return null;
+    }
+  };
+  const apply = (theme: string | null): void => {
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+    const dark = theme === "dark" || (!theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    toggle?.replaceChildren(icon(dark ? "sun" : "moon", 16));
+    toggle?.setAttribute("title", dark ? "Switch to light mode" : "Switch to dark mode");
+  };
+  apply(read());
+  toggle?.addEventListener("click", () => {
+    const dark = document.documentElement.dataset.theme === "dark" ||
+      (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    const next = dark ? "light" : "dark";
+    try {
+      localStorage.setItem("gitforge-theme", next);
+    } catch {
+      // private window: lasts for this page only
+    }
+    apply(next);
+  });
 }
 
 // --- routing --------------------------------------------------------------------
@@ -233,11 +325,21 @@ async function render(): Promise<void> {
         page = await issueView(route.project, route.issue);
         break;
     }
-    if (token === renderToken) root.replaceChildren(page);
+    if (token !== renderToken) return;
+    root.replaceChildren(page);
+    if (!reducedMotion() && route.view !== "dashboard") {
+      animate(page, { opacity: [0, 1], transform: ["translateY(6px)", "none"] }, { duration: 0.25 });
+    }
   } catch (error) {
-    if (token === renderToken) root.replaceChildren(h("p", { class: "error" }, String(error instanceof Error ? error.message : error)));
+    if (token === renderToken) {
+      root.replaceChildren(h("div", { class: "empty-state error" }, icon("alert", 36),
+        h("strong", {}, "Something went wrong"), h("span", {}, String(error instanceof Error ? error.message : error))));
+    }
   }
 }
 
+const logo = document.querySelector(".logo");
+logo?.replaceChildren(icon("workflow", 18));
+setupTheme();
 window.addEventListener("hashchange", () => void render());
 void render();

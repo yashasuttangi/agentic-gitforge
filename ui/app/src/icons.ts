@@ -1,0 +1,75 @@
+/** Lucide icons (ISC), imported one by one so the bundle carries only these. */
+
+import {
+  ArrowRight,
+  Bot,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleX,
+  ClipboardCheck,
+  ExternalLink,
+  FileText,
+  FolderGit2,
+  GitBranch,
+  GitPullRequest,
+  LayoutDashboard,
+  ListChecks,
+  LoaderCircle,
+  Moon,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Sun,
+  Upload,
+  Workflow,
+  createElement,
+  type IconNode,
+} from "lucide";
+
+export const ICONS = {
+  alert: CircleAlert,
+  arrow: ArrowRight,
+  bot: Bot,
+  branch: GitBranch,
+  check: CircleCheck,
+  chevron: ChevronRight,
+  dashboard: LayoutDashboard,
+  dot: CircleDot,
+  edit: Pencil,
+  evidence: ClipboardCheck,
+  external: ExternalLink,
+  file: FileText,
+  folder: FolderGit2,
+  list: ListChecks,
+  moon: Moon,
+  pending: CircleDashed,
+  plus: Plus,
+  pr: GitPullRequest,
+  push: Upload,
+  refresh: RefreshCw,
+  run: Play,
+  send: Send,
+  sparkles: Sparkles,
+  spinner: LoaderCircle,
+  sun: Sun,
+  workflow: Workflow,
+  x: CircleX,
+} satisfies Record<string, IconNode>;
+
+export type IconName = keyof typeof ICONS;
+
+export function icon(name: IconName, size = 16, cls = ""): SVGElement {
+  return createElement(ICONS[name], {
+    width: size,
+    height: size,
+    "stroke-width": 2,
+    "aria-hidden": "true",
+    class: cls ? `icon ${cls}` : "icon",
+  });
+}
