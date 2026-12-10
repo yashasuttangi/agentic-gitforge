@@ -7,12 +7,16 @@ GitForge: Ctrl+C cancels the run, whose cleanup stops agents and servers in orde
 
 import asyncio
 import contextlib
+import hashlib
+import re
 import signal
 from collections.abc import Awaitable, Callable, Generator
+from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import HTMLResponse
 
 GRACEFUL_SHUTDOWN_S = 3
 """Upper bound on waiting for open connections (e.g. dashboard tabs) when stopping."""
@@ -34,6 +38,28 @@ def revalidate_ui(app: FastAPI) -> None:
         if request.method == "GET" and "/api/" not in request.url.path:
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
+
+
+_ASSET_LINK = re.compile(r'((?:/)?static/)([\w.-]+\.(?:js|css))"')
+
+
+def versioned_page(page: Path) -> HTMLResponse:
+    """``page`` with ``?v=<content hash>`` on its ``static/*.js`` and ``*.css`` links.
+
+    A changed script or stylesheet gets a new URL, so a browser can never pair the page with a
+    copy it cached before an upgrade, even one cached without any Cache-Control header.
+    """
+    root = page.parent
+
+    def stamp(match: re.Match[str]) -> str:
+        asset = root / match.group(2)
+        if not asset.is_file():
+            return match.group(0)
+        digest = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+        return f'{match.group(1)}{match.group(2)}?v={digest}"'
+
+    html = _ASSET_LINK.sub(stamp, page.read_text())  # hashing on each load: about 1 ms
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 def embedded_config(app: Any, host: str, port: int) -> uvicorn.Config:

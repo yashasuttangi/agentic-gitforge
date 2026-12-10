@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from gitforge.agents.roles import load_roles
@@ -44,7 +44,7 @@ from gitforge.issues.pr import open_pr, prepare_pr
 from gitforge.issues.runs import run_issue
 from gitforge.issues.store import IssueStore
 from gitforge.projects.registry import Project, ProjectError, ProjectRegistry, load_settings
-from gitforge.serving import revalidate_ui
+from gitforge.serving import revalidate_ui, versioned_page
 from gitforge.store.db import default_db_path
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -98,13 +98,13 @@ def create_app_server(registry: ProjectRegistry | None = None, token: str | None
     # --- UI and dashboards ------------------------------------------------------
 
     @app.get("/")
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    async def index() -> HTMLResponse:
+        return versioned_page(STATIC_DIR / "index.html")
 
     @app.get("/projects/{name}/dashboard/")
-    async def dashboard(name: str) -> FileResponse:
+    async def dashboard(name: str) -> HTMLResponse:
         project(name)
-        return FileResponse(DASHBOARD_STATIC / "index.html")
+        return versioned_page(DASHBOARD_STATIC / "index.html")
 
     @app.get("/projects/{name}/dashboard/static/{file}")
     async def dashboard_static(name: str, file: str) -> FileResponse:

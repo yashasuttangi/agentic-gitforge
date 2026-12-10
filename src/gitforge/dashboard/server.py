@@ -18,10 +18,17 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from gitforge.serving import EmbeddedServer, embedded_config, revalidate_ui, start, stop
+from gitforge.serving import (
+    EmbeddedServer,
+    embedded_config,
+    revalidate_ui,
+    start,
+    stop,
+    versioned_page,
+)
 from gitforge.store.db import Database
 from gitforge.store.recorder import events_after, runs
 
@@ -38,8 +45,8 @@ def create_dashboard_app(db_path: Path, poll_interval_s: float = 0.25) -> FastAP
     revalidate_ui(app)
 
     @app.get("/")
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    async def index() -> HTMLResponse:
+        return versioned_page(STATIC_DIR / "index.html")
 
     @app.get("/api/runs")
     async def list_runs() -> JSONResponse:

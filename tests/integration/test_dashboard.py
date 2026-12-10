@@ -1,5 +1,6 @@
 """Dashboard server: runs API, static UI, and the WebSocket event stream."""
 
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -29,7 +30,11 @@ def test_static_ui_and_runs(tmp_path: Path) -> None:
     script = client.get("/static/app.js")
     assert script.status_code == 200
     assert script.headers["cache-control"] == "no-cache"  # never an old app.js after an upgrade
-    assert client.get("/").headers["cache-control"] == "no-cache"
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    # links carry a content hash, so an old cached app.js can never be paired with this page
+    assert re.search(r'src="static/app\.js\?v=[0-9a-f]{12}"', page.text)
+    assert re.search(r'href="static/style\.css\?v=[0-9a-f]{12}"', page.text)
 
     db = Database(db_path)
     record_run(db, "r1", ["dev-1"])
