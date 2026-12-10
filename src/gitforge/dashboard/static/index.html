@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GitForge Dashboard</title>
+    <script>
+      // Apply the saved theme before first paint (see ui/shared/theme.ts).
+      try { var t = localStorage.getItem("gitforge-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
     <link rel="stylesheet" href="static/style.css" />
   </head>
   <body>
@@ -22,7 +26,7 @@
           <select id="run" aria-label="Run"></select>
         </label>
         <span id="status" class="status" role="status"></span>
-        <button id="theme" class="icon-button" type="button" aria-label="Toggle light and dark mode"></button>
+        <div id="theme" class="theme-switch" role="group" aria-label="Color theme"></div>
       </div>
     </header>
     <section id="counters" class="stats" aria-label="Run counters"></section>

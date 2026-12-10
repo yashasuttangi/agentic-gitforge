@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GitForge</title>
+    <script>
+      // Apply the saved theme before first paint (see ui/shared/theme.ts).
+      try { var t = localStorage.getItem("gitforge-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
@@ -12,7 +16,7 @@
         <span class="logo"></span>
         <span class="brand-text"><span class="brand-name">GitForge</span><span class="brand-sub">Agentic git forge</span></span>
       </a>
-      <button id="theme" class="icon-button" type="button" aria-label="Toggle light and dark mode"></button>
+      <div id="theme" class="theme-switch" role="group" aria-label="Color theme"></div>
     </header>
     <main id="app"><p class="muted">Loading…</p></main>
     <div id="toast" class="toast" role="alert" hidden></div>

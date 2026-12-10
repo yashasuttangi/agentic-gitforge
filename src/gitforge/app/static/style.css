@@ -21,17 +21,17 @@
   --sunken: #eef0f4;
   --text: #171b24;
   --text-2: #4a5263;
-  --muted: #8a91a0;
+  --muted: #646b7a;  /* AA (4.5:1) on light surfaces */
   --border: #e2e5eb;
   --border-strong: #cfd4dd;
   --accent: #5b5bd6;
   --accent-text: #ffffff;
   --accent-soft: #ececfd;
-  --amber: #c77d02;
+  --amber: #a35f00;
   --amber-soft: #fff4dc;
-  --red: #d93f3f;
+  --red: #c42e2e;
   --red-soft: #fde9e9;
-  --green: #16955a;
+  --green: #0d7a47;
   --green-soft: #e1f6ea;
   --pink: #db2777;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 6%);
@@ -237,6 +237,39 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.busy .icon { animation: spin 0.9s linear infinite; }
 .button.small { padding: 4px 9px; font-size: 12px; }
 .icon-button { width: 34px; height: 34px; padding: 0; justify-content: center; color: var(--text-2); }
+
+/* Light / Dark / System switch (ui/shared/theme.ts) */
+.theme-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--sunken);
+}
+.theme-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.theme-switch button:hover { color: var(--text); border-color: transparent; }
+.theme-switch button:active { transform: none; }
+.theme-switch button[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
 
 .badge {
   display: inline-flex;

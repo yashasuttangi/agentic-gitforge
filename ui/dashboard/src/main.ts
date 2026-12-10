@@ -9,6 +9,7 @@ import { hydrateIcons, icon, type IconName } from "./icons";
 import { renderCounters, renderFeed, renderMerges } from "./panels";
 import { DashboardState } from "./state";
 import type { RunInfo, ServerMessage } from "./types";
+import { mountThemeSwitch } from "../../shared/theme";
 
 const $ = <T extends HTMLElement>(selector: string): T => {
   const node = document.querySelector<T>(selector);
@@ -17,7 +18,10 @@ const $ = <T extends HTMLElement>(selector: string): T => {
 };
 
 hydrateIcons(document);
-applyTheme(savedTheme());
+const themeSwitch = $("#theme");
+mountThemeSwitch(themeSwitch, icon);
+// Embedded in the app (Live dashboard page): the app's own switch drives the theme.
+if (window.self !== window.top) themeSwitch.hidden = true;
 
 const board = new BoardView($("#board"));
 const runSelect = $<HTMLSelectElement>("#run");
@@ -134,40 +138,6 @@ async function loadRuns(): Promise<void> {
 }
 
 // --- theme and legend -----------------------------------------------------------
-
-type Theme = "light" | "dark" | "system";
-
-function savedTheme(): Theme {
-  try {
-    const value = localStorage.getItem("gitforge-theme");
-    return value === "light" || value === "dark" ? value : "system";
-  } catch {
-    return "system";
-  }
-}
-
-function applyTheme(theme: Theme): void {
-  if (theme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
-  const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-  const button = document.querySelector<HTMLButtonElement>("#theme");
-  if (button) {
-    button.replaceChildren(icon(dark ? "sun" : "moon", 16));
-    button.title = dark ? "Switch to light mode" : "Switch to dark mode";
-  }
-}
-
-$("#theme").addEventListener("click", () => {
-  const dark = document.documentElement.dataset.theme === "dark" ||
-    (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  const next: Theme = dark ? "light" : "dark";
-  try {
-    localStorage.setItem("gitforge-theme", next);
-  } catch {
-    // private window: the choice lasts for this page only
-  }
-  applyTheme(next);
-});
 
 const legend = $("#legend");
 $("#legend-toggle").addEventListener("click", (event) => {

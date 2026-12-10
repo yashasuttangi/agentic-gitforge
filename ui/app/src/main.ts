@@ -7,6 +7,7 @@ import { icon, type IconName } from "./icons";
 import { renderMarkdown, rewriteImages } from "./markdown";
 import { issueSteps, rowStatus, rowSteps, type StepState } from "./pipeline";
 import { href, parseRoute, type Route } from "./router";
+import { mountThemeSwitch } from "../../shared/theme";
 
 const api = Api.fromLocation(location);
 const root = document.getElementById("app") as HTMLElement;
@@ -272,38 +273,6 @@ async function issueView(project: string, issueId: string): Promise<HTMLElement>
   return page;
 }
 
-// --- theme ------------------------------------------------------------------------
-
-function setupTheme(): void {
-  const toggle = document.getElementById("theme");
-  const read = (): string | null => {
-    try {
-      return localStorage.getItem("gitforge-theme");
-    } catch {
-      return null;
-    }
-  };
-  const apply = (theme: string | null): void => {
-    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-    else delete document.documentElement.dataset.theme;
-    const dark = theme === "dark" || (!theme && matchMedia("(prefers-color-scheme: dark)").matches);
-    toggle?.replaceChildren(icon(dark ? "sun" : "moon", 16));
-    toggle?.setAttribute("title", dark ? "Switch to light mode" : "Switch to dark mode");
-  };
-  apply(read());
-  toggle?.addEventListener("click", () => {
-    const dark = document.documentElement.dataset.theme === "dark" ||
-      (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-    const next = dark ? "light" : "dark";
-    try {
-      localStorage.setItem("gitforge-theme", next);
-    } catch {
-      // private window: lasts for this page only
-    }
-    apply(next);
-  });
-}
-
 // --- routing --------------------------------------------------------------------
 
 async function render(): Promise<void> {
@@ -340,6 +309,7 @@ async function render(): Promise<void> {
 
 const logo = document.querySelector(".logo");
 logo?.replaceChildren(icon("workflow", 18));
-setupTheme();
+const themeSwitch = document.getElementById("theme");
+if (themeSwitch) mountThemeSwitch(themeSwitch, icon);
 window.addEventListener("hashchange", () => void render());
 void render();
