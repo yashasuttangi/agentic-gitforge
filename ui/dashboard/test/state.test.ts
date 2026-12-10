@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatCost, formatTokens } from "../src/panels";
+import { formatCost, formatTokens } from "../src/format";
 import { DashboardState, FEED_LIMIT, linkKey } from "../src/state";
 import type { LoggedEvent } from "../src/types";
 
@@ -141,4 +141,45 @@ test("token and cost formatting", () => {
   assert.equal(formatTokens(1234567), "1.2M");
   assert.equal(formatCost(0.0156, 0), "$0.0156");
   assert.equal(formatCost(12.5, 2), "$12.50+");
+  assert.equal(formatCost(0, 3), "n/a");
+});
+
+test("cases, agent activity and the finished run", () => {
+  const state = fold(
+    ["AgentStarted", { agent_id: "dev-1", role: "dev", branch: "b" }],
+    ["ClaimWaiting", { agent_id: "dev-1", entity_id: PRICE, holders: ["dev-2"], position: 1 }],
+    ["CoordinationStarted", { case_id: "case-1", agents: ["dev-1", "dev-2"], requests: ["r1"] }],
+  );
+  assert.equal(state.agents.get("dev-1")?.waitingFor, PRICE);
+  assert.equal(state.counters.waits, 1); // counted while the wait lasts
+  assert.equal(state.cases.get("case-1")?.status, "deciding");
+  assert.equal(state.finished, false);
+
+  state.apply(event("CoordinationDecided", {
+    case_id: "case-1", decided_by: "coordinator", summary: "dev-1 first", messages: {}, releases: [], grants: [],
+  }));
+  state.apply(event("ClaimWaitEnded", { agent_id: "dev-1", entity_id: PRICE, outcome: "granted", waited_ms: 10 }));
+  state.apply(event("WorkSubmitted", { submission_id: "s1", agent_id: "dev-1", commit: "c", message: "m" }));
+  assert.equal(state.pendingMerge("dev-1")?.id, "s1");
+  state.apply(event("MergeAccepted", { submission_id: "s1", agent_id: "dev-1", commit: "abcdef12", target_branch: "main" }));
+  state.apply(event("AgentExited", { agent_id: "dev-1", returncode: 0 }));
+  assert.equal(state.cases.get("case-1")?.summary, "dev-1 first");
+  assert.equal(state.agents.get("dev-1")?.waitingFor, undefined);
+  assert.equal(state.agents.get("dev-1")?.landed, 1);
+  assert.equal(state.finished, true);
+  const landed = state.feed.find((item) => item.icon === "merge");
+  assert.equal(landed?.text, "dev-1 landed work on main (abcdef12)");
+  assert.deepEqual(landed?.parts[0], { agent: "dev-1" });
+});
+
+test("names, kinds and run labels", async () => {
+  const { entityKind, fileOf, isTestFile, runDate } = await import("../src/format");
+  assert.equal(entityKind("shop/cart.py::Cart.add_item"), "method");
+  assert.equal(entityKind("shop/cart.py::Cart"), "class");
+  assert.equal(entityKind("tests/test_cart.py::test_total"), "test");
+  assert.equal(entityKind("shop/pricing.py::round_money"), "function");
+  assert.equal(fileOf(PRICE), "shop/pricing.py");
+  assert.ok(isTestFile("tests/test_pricing.py") && !isTestFile("shop/pricing.py"));
+  assert.equal(runDate("20261210-015411")?.toISOString(), "2026-12-10T01:54:11.000Z");
+  assert.equal(runDate("e2e"), undefined);
 });

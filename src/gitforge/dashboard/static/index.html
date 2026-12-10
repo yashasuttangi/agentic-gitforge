@@ -7,38 +7,55 @@
     <link rel="stylesheet" href="static/style.css" />
   </head>
   <body>
-    <header>
+    <header class="topbar">
       <div class="brand">
-        <h1>GitForge</h1>
-        <span id="run-info" class="run-info">Waiting for a run…</span>
+        <span class="logo"><i data-icon="workflow" data-size="18"></i></span>
+        <div class="brand-text">
+          <span class="brand-name">GitForge</span>
+          <span class="brand-sub">Run dashboard</span>
+        </div>
       </div>
+      <div id="run-meta" class="run-meta"></div>
       <div class="controls">
-        <select id="run" aria-label="Run"></select>
-        <span id="status" class="status">connecting…</span>
+        <label class="select">
+          <i data-icon="play" data-size="14"></i>
+          <select id="run" aria-label="Run"></select>
+        </label>
+        <span id="status" class="status" role="status"></span>
+        <button id="theme" class="icon-button" type="button" aria-label="Toggle light and dark mode"></button>
       </div>
     </header>
-    <section id="counters" class="counters" aria-label="Run counters"></section>
-    <main>
-      <section class="graph-panel" aria-label="Agents and entities">
-        <div id="graph"></div>
-        <ul class="legend">
-          <li><span class="swatch agent"></span>agent</li>
-          <li><span class="swatch entity"></span>function / method / class</li>
-          <li><span class="line dashed"></span>in context</li>
-          <li><span class="line claim"></span>claimed</li>
-          <li><span class="line wait"></span>waiting for it</li>
-          <li><span class="swatch amber"></span>claimed by another agent</li>
-          <li><span class="swatch red"></span>changed under an agent / conflict</li>
-        </ul>
+    <section id="counters" class="stats" aria-label="Run counters"></section>
+    <main class="layout">
+      <section class="board-panel" aria-label="Agents and the code they touch">
+        <div class="panel-head">
+          <h2><i data-icon="bot" data-size="15"></i>Agents <span class="arrow">→</span> code</h2>
+          <span class="hint">Hover an agent or a function to trace who has read it</span>
+          <button id="legend-toggle" class="ghost-button" type="button" aria-controls="legend">
+            <i data-icon="help" data-size="15"></i>How to read this
+          </button>
+          <div id="legend" class="legend" hidden>
+            <h3>How to read this board</h3>
+            <ul>
+              <li><span class="key key-claim"></span><b>Claimed:</b> the agent announced it will change this.</li>
+              <li><span class="key key-wait"></span><b>Waiting:</b> the agent is queued for a claim held by another.</li>
+              <li><span class="key key-context"></span><b>Read:</b> shown on hover; the dots on each row say who has it in context.</li>
+              <li><span class="key key-amber"></span><b>Amber:</b> claimed by another agent while someone was reading it.</li>
+              <li><span class="key key-red"></span><b>Red:</b> changed under an agent that read the old version, or a merge conflict.</li>
+              <li><span class="key key-flash"></span><b>Glow:</b> the row just changed.</li>
+            </ul>
+          </div>
+        </div>
+        <div id="board" class="board"></div>
       </section>
-      <aside>
-        <section>
-          <h2>Merge queue</h2>
-          <ul id="merges" class="merges"></ul>
+      <aside class="side">
+        <section class="card queue">
+          <h2><i data-icon="merge" data-size="15"></i>Merge queue <span id="merge-count" class="count"></span></h2>
+          <ol id="merges" class="merges"></ol>
         </section>
-        <section class="activity">
-          <h2>Activity</h2>
-          <ul id="feed" class="feed-list"></ul>
+        <section class="card activity">
+          <h2><i data-icon="live" data-size="15"></i>Activity</h2>
+          <ol id="feed" class="feed"></ol>
         </section>
       </aside>
     </main>

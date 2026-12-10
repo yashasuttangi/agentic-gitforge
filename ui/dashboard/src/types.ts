@@ -58,7 +58,7 @@ export interface Payloads {
   WorkSubmitted: { submission_id: string; agent_id: string; commit: string; message: string };
   MergeConflictDetected: { submission_id: string; agent_id: string; entities: string[] };
   ResolverFinished: { submission_id: string; resolved: boolean };
-  VerificationFinished: { submission_id: string; passed: boolean; duration_ms: number };
+  VerificationFinished: { submission_id: string; agent_id?: string; passed: boolean; duration_ms: number };
   MergeAccepted: { submission_id: string; agent_id: string; commit: string; target_branch: string };
   MergeRejected: { submission_id: string; agent_id: string; reason: string; details: string };
   EngineError: { source: string; message: string };

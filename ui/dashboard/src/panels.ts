@@ -1,101 +1,173 @@
-// Side panels: run counters, merge queue, activity feed. Plain DOM, rebuilt from state.
+// Stats, merge queue and activity feed. Updated in place so new items animate in.
 
-import type { DashboardState, Merge } from "./state";
+import { animate } from "motion";
 
-const STATUS_LABEL: Record<Merge["status"], string> = {
-  queued: "queued",
-  conflict: "conflict",
-  testing: "testing",
-  accepted: "accepted",
-  rejected: "rejected",
-};
+import { agentColor } from "./board";
+import { h, reducedMotion, setText, syncList, toggle } from "./dom";
+import { clockTime, formatCost, formatTokens, shortName } from "./format";
+import { icon, type IconName } from "./icons";
+import type { DashboardState, FeedItem, Merge, Part } from "./state";
+
+export { formatCost, formatTokens } from "./format";
+
+const FEED_SHOWN = 80;
+
+interface Stat {
+  key: string;
+  label: string;
+  icon: IconName;
+  value: number;
+  format: (value: number) => string;
+  tone?: string;
+}
+
+const shown = new WeakMap<Element, number>(); // number each stat currently displays
 
 export function renderCounters(root: HTMLElement, state: DashboardState): void {
-  const { calls, notices, claims, waits, decisions, accepted, rejected } = state.counters;
-  const items: [string, string][] = [
-    ["model calls", String(calls)],
-    ["tokens", formatTokens(state.counters.tokens)],
-    ["cost", formatCost(state.counters.cost, state.counters.unpriced)],
-    ["notices", String(notices)],
-    ["claims", String(claims)],
-    ["waits", String(waits)],
-    ["decisions", String(decisions)],
-    ["merged", String(accepted)],
-    ["rejected", String(rejected)],
+  const c = state.counters;
+  const int = (v: number): string => String(Math.round(v));
+  const stats: Stat[] = [
+    { key: "calls", label: "Model calls", icon: "messages", value: c.calls, format: int },
+    { key: "tokens", label: "Tokens", icon: "cpu", value: c.tokens, format: formatTokens },
+    { key: "cost", label: "Cost", icon: "coins", value: c.cost, format: (v) => formatCost(v, c.unpriced) },
+    { key: "notices", label: "Notices", icon: "bell", value: c.notices, format: int, tone: "warn" },
+    { key: "claims", label: "Claims", icon: "lock", value: c.claims, format: int },
+    { key: "waits", label: "Waits", icon: "hourglass", value: c.waits, format: int },
+    { key: "decisions", label: "Decisions", icon: "gavel", value: c.decisions, format: int },
+    { key: "merged", label: "Merged", icon: "merge", value: c.accepted, format: int, tone: "good" },
+    { key: "rejected", label: "Rejected", icon: "x", value: c.rejected, format: int, tone: "bad" },
   ];
-  root.replaceChildren(
-    ...items.map(([label, value]) =>
-      el("div", { class: "counter" }, el("strong", {}, value), el("span", {}, label)),
-    ),
-  );
+  syncList(root, stats, (s) => s.key,
+    (s) => h("div", { class: `stat${s.tone ? ` tone-${s.tone}` : ""}` },
+      h("span", { class: "stat-icon" }, icon(s.icon, 16)),
+      h("div", { class: "stat-body" }, h("strong", {}, s.format(0)), h("span", {}, s.label))),
+    (node, s) => {
+      const strong = node.querySelector("strong")!;
+      toggle(node, "nonzero", s.value > 0);
+      const from = shown.get(node) ?? 0;
+      if (from === s.value) {
+        setText(strong, s.format(s.value));
+        return;
+      }
+      shown.set(node, s.value);
+      if (reducedMotion()) {
+        setText(strong, s.format(s.value));
+        return;
+      }
+      animate(from, s.value, { duration: 0.6, ease: "easeOut", onUpdate: (v) => setText(strong, s.format(v)) });
+    });
 }
 
-/** 559195 -> "559k"; 1234567 -> "1.2M". */
-export function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
-  return String(tokens);
-}
+// --- merge queue ----------------------------------------------------------------
 
-/** Dollars with enough digits for cheap runs; a "+" marks calls to unpriced models. */
-export function formatCost(dollars: number, unpriced: number): string {
-  const text = dollars < 1 ? `$${dollars.toFixed(4)}` : `$${dollars.toFixed(2)}`;
-  return unpriced > 0 ? `${text}+` : text;
-}
+type StepState = "done" | "active" | "failed" | "pending";
 
-export function renderMerges(root: HTMLElement, state: DashboardState): void {
+export function renderMerges(root: HTMLElement, countEl: HTMLElement, state: DashboardState): void {
   const merges = [...state.merges.values()].reverse();
+  setText(countEl, merges.length ? String(merges.length) : "");
   if (merges.length === 0) {
-    root.replaceChildren(el("p", { class: "empty" }, "No submissions yet."));
+    if (!root.querySelector(".empty")) {
+      root.replaceChildren(h("li", { class: "empty", "data-key": "empty" }, icon("merge", 18), "No submissions yet"));
+    }
     return;
   }
-  root.replaceChildren(...merges.map(mergeItem));
+  syncList(root, merges, (m) => m.id, () => createMerge(), (node, m) => updateMerge(node, m, state));
 }
 
-function mergeItem(merge: Merge): HTMLElement {
-  const notes: string[] = [];
-  if (merge.conflictEntities.length > 0) notes.push(`conflict: ${merge.conflictEntities.map(short).join(", ")}`);
-  if (merge.resolved !== undefined) notes.push(merge.resolved ? "resolver fixed it" : "resolver failed");
-  if (merge.testsPassed !== undefined) notes.push(merge.testsPassed ? "tests passed" : "tests failed");
-  if (merge.reason && merge.status === "rejected" && merge.reason !== "tests failed") {
-    notes.push(merge.reason);
-  }
-  if (merge.commit) notes.push(merge.commit.slice(0, 8));
-  const item = el(
-    "li",
-    { class: `merge ${merge.status}` },
-    el("div", { class: "merge-head" },
-      el("span", { class: `pill ${merge.status}` }, STATUS_LABEL[merge.status]),
-      el("strong", {}, merge.agent),
-      el("span", { class: "message" }, merge.message),
-    ),
-    el("div", { class: "merge-notes" }, notes.join(" · ")),
-  );
-  if (merge.details) {
-    item.append(el("details", {}, el("summary", {}, "Output"), el("pre", {}, merge.details)));
-  }
-  return item;
+function createMerge(): Element {
+  return h("li", { class: "merge" },
+    h("div", { class: "merge-head" }, h("span", { class: "agent-chip" }), h("span", { class: "message" })),
+    h("ol", { class: "steps" }),
+    h("div", { class: "merge-notes" }));
 }
+
+function updateMerge(node: Element, merge: Merge, state: DashboardState): void {
+  const wasAccepted = node.classList.contains("accepted");
+  node.className = `merge ${merge.status}`;
+  if (merge.status === "accepted" && !wasAccepted && node.isConnected) node.classList.add("just-landed");
+  const chip = node.querySelector<HTMLElement>(".agent-chip")!;
+  setText(chip, merge.agent);
+  chip.style.setProperty("--agent", agentColor(state.agents.get(merge.agent)));
+  const message = node.querySelector(".message")!;
+  setText(message, merge.message);
+  message.setAttribute("title", merge.message);
+
+  const steps: { key: string; label: string; state: StepState; icon: IconName }[] = [
+    { key: "queued", label: "Queued", state: "done", icon: "send" },
+    { key: "test", label: mergeStepLabel(merge), state: testStep(merge), icon: "test" },
+    { key: "land", label: "Landed", state: landStep(merge), icon: "merge" },
+  ];
+  syncList(node.querySelector(".steps")!, steps, (s) => s.key,
+    () => h("li", {}, h("span", { class: "step-dot" }), h("span", { class: "step-label" })),
+    (step, s) => {
+      step.className = `step ${s.state}`;
+      const dot = step.querySelector(".step-dot")!;
+      if (dot.getAttribute("data-state") !== s.state) {
+        dot.setAttribute("data-state", s.state);
+        const name: IconName = s.state === "done" ? "check" : s.state === "failed" ? "x" : s.state === "active" ? "spinner" : s.icon;
+        dot.replaceChildren(icon(name, 14));
+      }
+      setText(step.querySelector(".step-label")!, s.label);
+    });
+
+  const notes: string[] = [];
+  if (merge.conflictEntities.length) notes.push(`conflict in ${merge.conflictEntities.map(shortName).join(", ")}`);
+  if (merge.resolved !== undefined) notes.push(merge.resolved ? "resolver fixed it" : "resolver failed");
+  if (merge.testMs !== undefined) notes.push(`tests ${(merge.testMs / 1000).toFixed(1)}s`);
+  if (merge.reason && merge.status === "rejected" && merge.reason !== "tests failed") notes.push(merge.reason);
+  if (merge.commit) notes.push(merge.commit.slice(0, 8));
+  setText(node.querySelector(".merge-notes")!, notes.join(" · "));
+
+  const hasDetails = node.querySelector("details");
+  if (merge.details && !hasDetails) {
+    node.append(h("details", {}, h("summary", {}, "Test output"), h("pre", {}, merge.details)));
+  }
+}
+
+function mergeStepLabel(merge: Merge): string {
+  if (merge.status === "conflict" && merge.resolved === undefined) return "Resolving";
+  return "Tested";
+}
+
+function testStep(merge: Merge): StepState {
+  if (merge.testsPassed === true) return "done";
+  if (merge.testsPassed === false) return "failed";
+  if (merge.status === "rejected") return "failed";
+  return "active";
+}
+
+function landStep(merge: Merge): StepState {
+  if (merge.status === "accepted") return "done";
+  return merge.status === "rejected" ? "failed" : "pending";
+}
+
+// --- activity feed ----------------------------------------------------------------
 
 export function renderFeed(root: HTMLElement, state: DashboardState): void {
-  const items = state.feed.slice(-60).reverse();
-  root.replaceChildren(
-    ...items.map((item) =>
-      el("li", { class: `feed ${item.tone}` },
-        el("time", {}, item.ts.slice(11, 19)),
-        el("span", {}, item.text),
-      ),
-    ),
-  );
+  const items = state.feed.slice(-FEED_SHOWN).reverse();
+  if (items.length === 0) {
+    if (!root.querySelector(".empty")) {
+      root.replaceChildren(h("li", { class: "empty", "data-key": "empty" }, icon("dot", 18), "Nothing has happened yet"));
+    }
+    return;
+  }
+  syncList(root, items, (item) => String(item.seq), (item) => createFeedItem(item, state), () => undefined);
 }
 
-function short(entityId: string): string {
-  return entityId.split("::")[1] ?? entityId;
+function createFeedItem(item: FeedItem, state: DashboardState): Element {
+  return h("li", { class: `feed-item tone-${item.tone}` },
+    h("span", { class: "feed-icon" }, icon(item.icon, 14)),
+    h("p", { class: "feed-text" }, ...item.parts.map((part) => renderPart(part, state))),
+    h("time", { datetime: item.ts }, clockTime(item.ts)));
 }
 
-function el(tag: string, attrs: Record<string, string>, ...children: (Node | string)[]): HTMLElement {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  node.append(...children);
-  return node;
+function renderPart(part: Part, state: DashboardState): Node {
+  if (typeof part === "string") return document.createTextNode(part);
+  if ("agent" in part) {
+    const chip = h("span", { class: "agent-chip" }, part.agent);
+    chip.style.setProperty("--agent", agentColor(state.agents.get(part.agent)));
+    return chip;
+  }
+  if ("entity" in part) return h("code", { class: "entity-chip", title: part.entity }, shortName(part.entity));
+  return h("code", { class: "code-chip" }, part.code);
 }
