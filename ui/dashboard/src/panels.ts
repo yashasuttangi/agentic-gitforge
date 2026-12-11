@@ -1,9 +1,9 @@
-// Stats, merge queue and activity feed. Updated in place so new items animate in.
+// KPI groups, merge queue and activity feed. Updated in place so changes animate.
 
 import { animate } from "motion";
 
 import { agentColor } from "./board";
-import { h, reducedMotion, setText, syncList, toggle } from "./dom";
+import { flash, h, reducedMotion, setText, syncList, toggle } from "./dom";
 import { clockTime, formatCost, formatTokens, shortName } from "./format";
 import { icon, type IconName } from "./icons";
 import type { DashboardState, FeedItem, Merge, Part } from "./state";
@@ -12,50 +12,157 @@ export { formatCost, formatTokens } from "./format";
 
 const FEED_SHOWN = 80;
 
-interface Stat {
+// --- KPIs: four groups (agents, model usage, coordination, merges) ---------------------
+
+interface Metric {
+  key: string;
+  label: string;
+  value: number;
+  format?: (value: number) => string;
+  tone?: string; // colours the number when non-zero
+  sub?: string; // a live note under the label ("2 held now")
+}
+
+/** One slice of a group's bar: an agent, a submission, a share of tokens. */
+interface Segment {
+  key: string;
+  weight: number;
+  cls: string;
+  color?: string;
+  title: string;
+}
+
+interface Group {
   key: string;
   label: string;
   icon: IconName;
-  value: number;
-  format: (value: number) => string;
-  tone?: string;
+  metrics: Metric[];
+  bar: Segment[];
+  live?: { text: string; tone: string }; // a pill in the group's header
 }
 
-const shown = new WeakMap<Element, number>(); // number each stat currently displays
+const int = (v: number): string => String(Math.round(v));
+const shown = new WeakMap<Element, number>(); // number each metric currently displays
+
+export function kpiGroups(state: DashboardState): Group[] {
+  const c = state.counters;
+  const agents = [...state.agents.values()];
+  const phases = state.phaseCounts();
+  const merges = [...state.merges.values()];
+  const open = state.openMerges();
+  const held = [...state.links.values()].filter((l) => l.claim).length;
+  const waiting = phases.waiting;
+  const failed = phases.failed + phases.incomplete;
+
+  const agentLive = agents.length === 0 ? undefined
+    : state.finished ? { text: failed ? `${failed} failed` : "All done", tone: failed ? "bad" : "good" }
+    : waiting ? { text: `${waiting} waiting`, tone: "warn" }
+    : { text: `${phases.working + phases.merging} active`, tone: "info" };
+  const agentGroup: Group = {
+    key: "agents", label: "Agents", icon: "bot",
+    metrics: [
+      { key: "working", label: "Working", value: phases.working, tone: "info" },
+      { key: "waiting", label: "Waiting", value: phases.waiting, tone: "warn" },
+      { key: "merging", label: "Merging", value: phases.merging, tone: "merge" },
+      { key: "done", label: "Done", value: phases.done, tone: "good" },
+      ...(failed ? [{ key: "failed", label: "Failed", value: failed, tone: "bad" }] : []),
+    ],
+    bar: agents.map((a) => {
+      const phase = state.phase(a);
+      return { key: a.id, weight: 1, cls: `phase-${phase}`, color: agentColor(a), title: `${a.id}: ${phase}` };
+    }),
+  };
+  if (agentLive) agentGroup.live = agentLive;
+
+  const usage: Group = {
+    key: "usage", label: "Model usage", icon: "cpu",
+    metrics: [
+      { key: "calls", label: "Calls", value: c.calls },
+      { key: "tokens", label: "Tokens", value: c.tokens, format: formatTokens },
+      { key: "cost", label: "Cost", value: c.cost, format: (v) => formatCost(v, c.unpriced) },
+    ],
+    bar: agents.filter((a) => a.tokens > 0).map((a) => ({
+      key: a.id, weight: a.tokens, cls: "share", color: agentColor(a),
+      title: `${a.id}: ${formatTokens(a.tokens)} tokens (${Math.round((a.tokens / Math.max(c.tokens, 1)) * 100)}%)`,
+    })),
+  };
+
+  const coordination: Group = {
+    key: "coordination", label: "Coordination", icon: "lock",
+    metrics: [
+      { key: "claims", label: "Claims", value: c.claims, ...(held ? { sub: `${held} held now` } : {}) },
+      { key: "waits", label: "Waits", value: c.waits, tone: "warn", ...(waiting ? { sub: `${waiting} waiting now` } : {}) },
+      { key: "notices", label: "Notices", value: c.notices, tone: "warn" },
+      { key: "decisions", label: "Decisions", value: c.decisions },
+    ],
+    bar: [],
+  };
+  if (waiting) coordination.live = { text: `${waiting} blocked`, tone: "warn" };
+
+  const mergeGroup: Group = {
+    key: "merges", label: "Merges", icon: "merge",
+    metrics: [
+      { key: "submitted", label: "Submitted", value: merges.length },
+      { key: "merged", label: "Landed", value: c.accepted, tone: "good" },
+      { key: "rejected", label: "Rejected", value: c.rejected, tone: "bad" },
+    ],
+    bar: merges.map((m, i) => ({
+      key: m.id, weight: 1, cls: `merge-${m.status === "accepted" ? "landed" : m.status === "rejected" ? "rejected" : open[0] === m ? "active" : "queued"}`,
+      color: agentColor(state.agents.get(m.agent)), title: `#${i + 1} ${m.agent}: ${m.message} (${m.status})`,
+    })),
+  };
+  if (open.length) mergeGroup.live = { text: `${open.length} in queue`, tone: "info" };
+
+  return [agentGroup, usage, coordination, mergeGroup];
+}
 
 export function renderCounters(root: HTMLElement, state: DashboardState): void {
-  const c = state.counters;
-  const int = (v: number): string => String(Math.round(v));
-  const stats: Stat[] = [
-    { key: "calls", label: "Model calls", icon: "messages", value: c.calls, format: int },
-    { key: "tokens", label: "Tokens", icon: "cpu", value: c.tokens, format: formatTokens },
-    { key: "cost", label: "Cost", icon: "coins", value: c.cost, format: (v) => formatCost(v, c.unpriced) },
-    { key: "notices", label: "Notices", icon: "bell", value: c.notices, format: int, tone: "warn" },
-    { key: "claims", label: "Claims", icon: "lock", value: c.claims, format: int },
-    { key: "waits", label: "Waits", icon: "hourglass", value: c.waits, format: int },
-    { key: "decisions", label: "Decisions", icon: "gavel", value: c.decisions, format: int },
-    { key: "merged", label: "Merged", icon: "merge", value: c.accepted, format: int, tone: "good" },
-    { key: "rejected", label: "Rejected", icon: "x", value: c.rejected, format: int, tone: "bad" },
-  ];
-  syncList(root, stats, (s) => s.key,
-    (s) => h("div", { class: `stat${s.tone ? ` tone-${s.tone}` : ""}` },
-      h("span", { class: "stat-icon" }, icon(s.icon, 16)),
-      h("div", { class: "stat-body" }, h("strong", {}, s.format(0)), h("span", {}, s.label))),
-    (node, s) => {
-      const strong = node.querySelector("strong")!;
-      toggle(node, "nonzero", s.value > 0);
-      const from = shown.get(node) ?? 0;
-      if (from === s.value) {
-        setText(strong, s.format(s.value));
-        return;
+  syncList(root, kpiGroups(state), (g) => g.key,
+    (g) => h("section", { class: `kpi-group kpi-${g.key}`, "aria-label": g.label },
+      h("header", { class: "kpi-head" }, icon(g.icon, 14), h("span", { class: "kpi-title" }, g.label), h("span", { class: "kpi-live" })),
+      h("div", { class: "kpi-metrics" }),
+      h("div", { class: "kpi-bar" })),
+    (node, g) => {
+      const live = node.querySelector<HTMLElement>(".kpi-live")!;
+      live.hidden = !g.live;
+      if (g.live) {
+        live.className = `kpi-live tone-${g.live.tone}`;
+        setText(live, g.live.text);
       }
-      shown.set(node, s.value);
-      if (reducedMotion()) {
-        setText(strong, s.format(s.value));
-        return;
-      }
-      animate(from, s.value, { duration: 0.6, ease: "easeOut", onUpdate: (v) => setText(strong, s.format(v)) });
+      syncList(node.querySelector(".kpi-metrics")!, g.metrics, (m) => m.key,
+        (m) => h("div", { class: "kpi" }, h("strong", {}, (m.format ?? int)(0)), h("span", { class: "kpi-label" }, m.label), h("span", { class: "kpi-sub" })),
+        (cell, m) => updateMetric(cell, m));
+      const bar = node.querySelector<HTMLElement>(".kpi-bar")!;
+      toggle(bar, "vacant", g.bar.length === 0);
+      syncList(bar, g.bar, (s) => s.key,
+        () => h("span", { class: "seg" }),
+        (seg, s) => {
+          seg.className = `seg ${s.cls}`;
+          (seg as HTMLElement).style.flexGrow = String(s.weight);
+          if (s.color) (seg as HTMLElement).style.setProperty("--agent", s.color);
+          seg.setAttribute("title", s.title);
+        });
     });
+}
+
+function updateMetric(cell: Element, m: Metric): void {
+  const format = m.format ?? int;
+  cell.className = `kpi${m.value > 0 ? " nonzero" : ""}${m.tone ? ` tone-${m.tone}` : ""}`;
+  const sub = cell.querySelector(".kpi-sub")!;
+  setText(sub, m.sub ?? "");
+  const strong = cell.querySelector("strong")!;
+  const from = shown.get(cell) ?? 0;
+  if (from === m.value) {
+    setText(strong, format(m.value));
+    return;
+  }
+  shown.set(cell, m.value);
+  if (reducedMotion()) {
+    setText(strong, format(m.value));
+    return;
+  }
+  flash(cell, "bump");
+  animate(from, m.value, { duration: 0.6, ease: "easeOut", onUpdate: (v) => setText(strong, format(v)) });
 }
 
 // --- merge queue ----------------------------------------------------------------
