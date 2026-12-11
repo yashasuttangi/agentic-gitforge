@@ -764,17 +764,27 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
 /* merge graph (graph.ts): rows in HTML, lanes and nodes in the SVG behind them */
 
 .merges { position: relative; --gutter: 44px; }
-.graph-lines { position: absolute; left: 8px; top: 0; overflow: visible; pointer-events: none; }
+/* Above the rows: a row's hover or landing highlight must never cover the trunk and lanes. */
+.graph-lines { position: absolute; z-index: 1; left: 8px; top: 0; overflow: visible; pointer-events: none; }
 .graph-rows { margin: 0; padding: 0; list-style: none; }
 .graph-row {
   position: relative;
   min-height: 34px;
   padding: 8px 6px 8px var(--gutter);
-  border-radius: 8px;
   animation: fade-in 0.3s ease-out;
+  isolation: isolate;
 }
-.graph-row:hover { background: var(--surface-2); }
-.graph-row.just-landed { animation: landed 1.2s ease-out; }
+/* The hover highlight starts at the gutter's edge: behind the text, clear of the lanes. */
+.graph-row::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px 0 2px calc(var(--gutter) - 8px);
+  border-radius: 8px;
+  transition: background 0.15s;
+}
+.graph-row:hover::before { background: var(--surface-2); }
+.graph-row.just-landed::before { animation: landed 1.2s ease-out; }
 .row-line { display: flex; align-items: center; gap: 7px; min-width: 0; height: 18px; }
 .row-title { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-status { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: var(--text-2); }
@@ -801,7 +811,7 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
 }
 .row-commit { font-size: 11.5px; color: var(--text-2); }
 .row-meta { font-size: 11.5px; color: var(--muted); }
-.graph-row.head:hover, .graph-row.base:hover { background: transparent; }
+.graph-row.head:hover::before, .graph-row.base:hover::before { background: none; }
 
 .graph-lines path { fill: none; stroke-linecap: round; }
 .graph-lines .trunk { stroke: var(--text-2); stroke-width: 3; }
