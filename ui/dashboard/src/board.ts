@@ -9,7 +9,7 @@ import { animate } from "motion";
 import { flash, h, reducedMotion, setText, syncList, toggle } from "./dom";
 import { entityKind, fileOf, formatCost, formatTokens, isTestFile, shortName } from "./format";
 import { icon, type IconName } from "./icons";
-import type { Agent, DashboardState, Entity, Link } from "./state";
+import type { Agent, DashboardState, Entity, Link, Phase } from "./state";
 
 const SVG = "http://www.w3.org/2000/svg";
 export const AGENT_PALETTE = 8; // --agent-0 .. --agent-7 in style.css
@@ -26,12 +26,17 @@ interface FileGroup {
 
 interface Edge {
   id: string;
-  kind: "claim" | "wait" | "context";
+  kind: "claim" | "flow" | "wait" | "context" | "blocked";
   agent: string;
-  entity: string;
+  d: string;
 }
 
-type Activity = { name: IconName; text: string; cls: string };
+type Activity = { name: IconName; text: string; cls: Phase };
+
+/** The avatar's glyph for each phase (waiting gets an animated clock instead). */
+const PHASE_ICON: Record<Phase, IconName> = {
+  working: "bot", waiting: "hourglass", merging: "merge", done: "check", failed: "x", incomplete: "alert",
+};
 
 export class BoardView {
   private readonly agentsEl: HTMLElement;
@@ -98,7 +103,9 @@ export class BoardView {
         h("div", { class: "agent-name" }, h("strong", {}, agent.id), h("span", { class: "role" })),
         h("span", { class: "agent-state" })),
       h("div", { class: "agent-activity" }),
+      h("div", { class: "agent-relations" }),
       h("dl", { class: "agent-stats" }),
+      h("span", { class: "agent-progress", "aria-hidden": "true" }),
     );
     card.style.setProperty("--agent", agentColor(agent));
     card.addEventListener("mouseenter", () => this.hover(agent.id, undefined));
@@ -111,16 +118,38 @@ export class BoardView {
 
   private updateAgent(node: Element, agent: Agent, state: DashboardState): void {
     const activity = describeActivity(agent, state);
+    const previous = node.getAttribute("data-phase");
     node.className = `agent-card ${activity.cls}`;
+    node.setAttribute("data-phase", activity.cls);
+    if (previous !== null && previous !== activity.cls) flash(node, "phase-change");
     setText(node.querySelector(".role")!, agent.role);
     const stateEl = node.querySelector(".agent-state")!;
     if (stateEl.getAttribute("data-state") !== activity.cls) {
       stateEl.setAttribute("data-state", activity.cls);
-      stateEl.replaceChildren(icon(activity.name, 14, activity.cls === "working" ? "" : ""), h("span", {}, label(activity.cls)));
+      stateEl.replaceChildren(icon(activity.name, 14), h("span", {}, label(activity.cls)));
+      const avatar = node.querySelector(".avatar")!;
+      avatar.replaceChildren(activity.cls === "waiting" ? clockFace() : icon(PHASE_ICON[activity.cls], 18));
     }
     const activityEl = node.querySelector(".agent-activity")!;
     setText(activityEl, activity.text);
     activityEl.setAttribute("title", activity.text);
+
+    // Live relations: locks it holds, who blocks it, whom it blocks.
+    const relations: { key: string; cls: string; name: IconName; text: string; title: string }[] = [];
+    for (const entity of state.held(agent.id)) {
+      relations.push({ key: `hold:${entity}`, cls: "hold", name: "lock", text: shortName(entity), title: `Holds the claim on ${entity}` });
+    }
+    for (const other of state.blockers(agent.id)) {
+      relations.push({ key: `by:${other}`, cls: "blocked-by", name: "hourglass", text: `blocked by ${other}`, title: `${other} holds what ${agent.id} waits for` });
+    }
+    for (const other of state.blocking(agent.id)) {
+      relations.push({ key: `on:${other}`, cls: "blocking", name: "lock", text: `${other} waits on it`, title: `${other} is waiting for a claim ${agent.id} holds` });
+    }
+    const relationsEl = node.querySelector(".agent-relations")!;
+    toggle(relationsEl, "vacant", relations.length === 0);
+    syncList(relationsEl, relations, (r) => r.key,
+      (r) => h("span", { class: `relation ${r.cls}`, title: r.title }, icon(r.name, 11), h("span", {}, r.text)),
+      () => undefined);
 
     const holds = [...state.links.values()].filter((l) => l.agent === agent.id && l.claim).length;
     const stats: [string, string][] = [
@@ -278,11 +307,20 @@ export class BoardView {
     const box = this.root.getBoundingClientRect();
     this.svg.setAttribute("width", String(this.root.scrollWidth));
     this.svg.setAttribute("height", String(this.root.scrollHeight));
-    const edges: (Edge & { d: string })[] = [];
+    const edges: Edge[] = [];
     for (const link of state.links.values()) {
-      for (const kind of edgeKinds(link, this.hoverAgent, this.hoverEntity)) {
+      const agent = state.agents.get(link.agent);
+      const working = agent !== undefined && state.phase(agent) === "working";
+      for (const kind of edgeKinds(link, this.hoverAgent, this.hoverEntity, working)) {
         const d = this.path(link.agent, link.entity, box);
-        if (d) edges.push({ id: `${kind}:${link.agent}|${link.entity}`, kind, agent: link.agent, entity: link.entity, d });
+        if (d) edges.push({ id: `${kind}:${link.agent}|${link.entity}`, kind, agent: link.agent, d });
+      }
+    }
+    // A waiting agent is tied to the agents that hold what it waits for.
+    for (const agent of state.agents.values()) {
+      for (const holder of state.blockers(agent.id)) {
+        const d = this.agentPath(agent.id, holder, box);
+        if (d) edges.push({ id: `blocked:${agent.id}|${holder}`, kind: "blocked", agent: agent.id, d });
       }
     }
     syncList(this.svg, edges, (e) => e.id,
@@ -296,6 +334,21 @@ export class BoardView {
       (path, e) => {
         if (path.getAttribute("d") !== e.d) path.setAttribute("d", e.d);
       });
+  }
+
+  /** An arc on the left of the agent column, from a waiting agent to the one it waits on. */
+  private agentPath(fromId: string, toId: string, box: DOMRect): string | undefined {
+    const from = this.agentsEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(fromId)}"]`);
+    const to = this.agentsEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(toId)}"]`);
+    if (!from || !to) return undefined;
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    const x1 = a.left - box.left + this.root.scrollLeft;
+    const y1 = a.top + a.height / 2 - box.top + this.root.scrollTop;
+    const x2 = b.left - box.left + this.root.scrollLeft;
+    const y2 = b.top + b.height / 2 - box.top + this.root.scrollTop;
+    const bulge = Math.min(x1, x2) - 18;
+    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${bulge.toFixed(1)} ${y1.toFixed(1)}, ${bulge.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
   }
 
   /** A curve from the agent card's right edge to the entity row (or its file header). */
@@ -316,9 +369,10 @@ export class BoardView {
   }
 }
 
-function edgeKinds(link: Link, hoverAgent: string | undefined, hoverEntity: string | undefined): Edge["kind"][] {
+function edgeKinds(link: Link, hoverAgent: string | undefined, hoverEntity: string | undefined, working: boolean): Edge["kind"][] {
   const kinds: Edge["kind"][] = [];
   if (link.claim) kinds.push("claim");
+  if (link.claim && working) kinds.push("flow"); // dots moving along: it is editing this now
   if (link.waiting) kinds.push("wait");
   const hovered = hoverAgent === link.agent || hoverEntity === link.entity;
   if (link.context && hovered && !link.claim && !link.waiting) kinds.push("context");
@@ -349,25 +403,57 @@ export function groupFiles(state: DashboardState): FileGroup[] {
 }
 
 function describeActivity(agent: Agent, state: DashboardState): Activity {
-  if (agent.status === "incomplete") {
-    return { name: "alert", text: `Landed no work: ${agent.incompleteReason ?? "unknown"}`, cls: "incomplete" };
-  }
-  if (agent.status === "exited") {
-    if (agent.returncode !== undefined && agent.returncode !== 0) {
-      return { name: "x", text: `Exited with code ${agent.returncode}`, cls: "failed" };
-    }
-    const landed = agent.landed ? `${agent.landed} merge${agent.landed > 1 ? "s" : ""} landed` : "Finished";
-    return { name: "check", text: landed, cls: "done" };
-  }
-  if (agent.waitingFor) return { name: "hourglass", text: `Waiting for ${shortName(agent.waitingFor)}`, cls: "waiting" };
+  const phase = state.phase(agent);
   const merge = state.pendingMerge(agent.id);
-  if (merge) return { name: "merge", text: `In the merge queue: ${merge.message}`, cls: "merging" };
-  const last = agent.lastAction?.text;
-  return { name: "spinner", text: last ? capitalize(last.replace(`${agent.id} `, "")) : "Starting…", cls: "working" };
+  switch (phase) {
+    case "incomplete":
+      return { name: "alert", text: `Landed no work: ${agent.incompleteReason ?? "unknown"}`, cls: phase };
+    case "failed":
+      return { name: "x", text: `Exited with code ${agent.returncode ?? "?"}`, cls: phase };
+    case "done": {
+      const landed = agent.landed ? `${agent.landed} merge${agent.landed > 1 ? "s" : ""} landed` : "Finished";
+      return { name: "check", text: landed, cls: phase };
+    }
+    case "waiting": {
+      const by = state.blockers(agent.id);
+      const what = shortName(agent.waitingFor ?? "");
+      return { name: "hourglass", text: `Waiting for ${what}${by.length ? ` (held by ${by.join(", ")})` : ""}`, cls: phase };
+    }
+    case "merging": {
+      const place = merge ? state.openMerges().indexOf(merge) : -1;
+      const where = place === 0 ? "Merging now" : place > 0 ? `In the merge queue (${place} ahead)` : "In the merge queue";
+      return { name: "merge", text: `${where}: ${merge?.message ?? ""}`, cls: phase };
+    }
+    default: {
+      const last = agent.lastAction?.text;
+      return { name: "spinner", text: last ? capitalize(last.replace(`${agent.id} `, "")) : "Starting…", cls: phase };
+    }
+  }
+}
+
+/** A small clock whose minute hand sweeps (CSS), shown while an agent waits. */
+function clockFace(): SVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "20");
+  svg.setAttribute("class", "icon clock-face");
+  svg.setAttribute("aria-hidden", "true");
+  const part = (tag: string, attrs: Record<string, string>): SVGElement => {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.append(el);
+    return el;
+  };
+  part("circle", { cx: "12", cy: "12", r: "9.5", class: "rim" });
+  part("line", { x1: "12", y1: "12", x2: "12", y2: "7.5", class: "hour" });
+  part("line", { x1: "12", y1: "12", x2: "12", y2: "4.8", class: "minute" });
+  part("circle", { cx: "12", cy: "12", r: "1.3", class: "pin" });
+  return svg;
 }
 
 function label(cls: string): string {
-  return { working: "Working", waiting: "Waiting", merging: "Merging", done: "Done", failed: "Failed", incomplete: "Incomplete" }[cls] ?? cls;
+  return { working: "Working", waiting: "Waiting", merging: "Merging", done: "Done", failed: "Failed", incomplete: "No work landed" }[cls] ?? cls;
 }
 
 function badge(name: IconName, text: string, cls: string, agent: Agent | undefined, title: string): Element {

@@ -48,6 +48,14 @@
               <li><span class="key key-red"></span><b>Red:</b> changed under an agent that read the old version, or a merge conflict.</li>
               <li><span class="key key-flash"></span><b>Glow:</b> the row just changed.</li>
             </ul>
+            <h3>Agent states</h3>
+            <ul class="phase-keys">
+              <li><span class="key key-phase working"></span><b>Working:</b> developing; moving dots run along the code it holds.</li>
+              <li><span class="key key-phase waiting"></span><b>Waiting:</b> blocked on a claim; a dotted arc points at the agent holding it.</li>
+              <li><span class="key key-phase merging"></span><b>Merging:</b> its work is in the merge queue.</li>
+              <li><span class="key key-phase done"></span><b>Done:</b> exited and all its work landed.</li>
+              <li><span class="key key-phase failed"></span><b>Failed:</b> exited with an error or landed nothing.</li>
+            </ul>
           </div>
         </div>
         <div id="board" class="board"></div>

@@ -406,6 +406,14 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
 .key-amber { border: 2px solid var(--amber); background: var(--amber-soft); }
 .key-red { border: 2px solid var(--red); background: var(--red-soft); }
 .key-flash { border: 2px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.legend h3 + ul + h3 { margin-top: 14px; }
+.legend ul + h3 { margin-top: 14px; }
+.key-phase { height: 12px; border: 2px solid; }
+.key-phase.working { border-color: var(--accent); background: var(--accent-soft); }
+.key-phase.waiting { border-color: var(--amber); background: var(--amber-soft); }
+.key-phase.merging { border-color: var(--agent-5); background: color-mix(in srgb, var(--agent-5) 14%, var(--surface)); }
+.key-phase.done { border-color: var(--green); background: var(--green-soft); }
+.key-phase.failed { border-color: var(--red); background: var(--red-soft); }
 
 /* --- board --------------------------------------------------------------------- */
 
@@ -506,15 +514,81 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
   background: var(--sunken);
   color: var(--muted);
 }
-.working .agent-state { background: var(--accent-soft); color: var(--accent); }
+/* Phases: one colour each (--phase), set on the card, used by its pill, avatar and strip. */
+.agent-card.working { --phase: var(--accent); --phase-soft: var(--accent-soft); }
+.agent-card.waiting { --phase: var(--amber); --phase-soft: var(--amber-soft); }
+.agent-card.merging { --phase: var(--agent-5); --phase-soft: color-mix(in srgb, var(--agent-5) 14%, var(--surface)); }
+.agent-card.done { --phase: var(--green); --phase-soft: var(--green-soft); }
+.agent-card.failed, .agent-card.incomplete { --phase: var(--red); --phase-soft: var(--red-soft); }
+.agent-card[data-phase] { border-color: color-mix(in srgb, var(--phase) 45%, var(--border)); }
+.agent-card.waiting, .agent-card.done, .agent-card.failed, .agent-card.incomplete {
+  background: color-mix(in srgb, var(--phase-soft) 55%, var(--surface));
+}
+.agent-card[data-phase] .agent-state { background: var(--phase-soft); color: var(--phase); }
+.agent-card[data-phase] .avatar { color: var(--phase); background: var(--phase-soft); transition: color 0.3s, background 0.3s; }
+.agent-card.working .avatar { color: var(--agent); background: color-mix(in srgb, var(--agent) 16%, transparent); }
 .working .agent-state .icon { animation: spin 1.1s linear infinite; }
-.waiting .agent-state { background: var(--amber-soft); color: var(--amber); }
 .waiting .agent-state .icon { animation: flip 2.4s ease-in-out infinite; }
-.merging .agent-state { background: var(--accent-soft); color: var(--accent); }
-.done .agent-state { background: var(--green-soft); color: var(--green); }
-.failed .agent-state, .incomplete .agent-state { background: var(--red-soft); color: var(--red); }
-.agent-card.incomplete, .agent-card.failed { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
-.agent-card.waiting { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.merging .agent-state .icon, .merging .avatar .icon { animation: bob 1.4s ease-in-out infinite; }
+.agent-card.phase-change { animation: phase-flash 1.1s ease-out; }
+
+/* Working: a ring pings out of the avatar. */
+.avatar { position: relative; }
+.agent-card.working .avatar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--agent);
+  animation: ring 1.8s ease-out infinite;
+}
+/* Waiting: a clock whose hands turn. */
+.clock-face .rim { fill: none; stroke: currentColor; stroke-width: 2; }
+.clock-face line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; transform-origin: 12px 12px; }
+.clock-face .minute { animation: spin 2s linear infinite; }
+.clock-face .hour { animation: spin 24s linear infinite; }
+.clock-face .pin { fill: currentColor; }
+
+/* The strip along the card's bottom: running, striped while blocked, solid when finished. */
+.agent-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; }
+.agent-card.working .agent-progress, .agent-card.merging .agent-progress { background: color-mix(in srgb, var(--phase) 16%, transparent); }
+.agent-card.working .agent-progress::after, .agent-card.merging .agent-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  border-radius: 3px;
+  background: var(--phase);
+  animation: slide 1.5s ease-in-out infinite;
+}
+.agent-card.merging .agent-progress::after { animation-duration: 2.4s; }
+.agent-card.waiting .agent-progress {
+  background: repeating-linear-gradient(-45deg, var(--amber) 0 5px, transparent 5px 10px);
+  background-size: 14.14px 100%;
+  animation: stripes 0.8s linear infinite;
+}
+.agent-card.done .agent-progress, .agent-card.failed .agent-progress, .agent-card.incomplete .agent-progress { background: var(--phase); }
+
+.agent-relations { display: flex; flex-wrap: wrap; gap: 4px; margin: -2px 0 10px; }
+.agent-relations.vacant { display: none; }
+.relation {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.relation.hold { color: var(--agent); background: color-mix(in srgb, var(--agent) 13%, transparent); font-family: var(--mono); font-size: 10.5px; }
+.relation.blocked-by { color: var(--amber); background: var(--amber-soft); }
+.relation.blocked-by .icon { animation: flip 2.4s ease-in-out infinite; }
+.relation.blocking { color: var(--amber); border: 1px dashed color-mix(in srgb, var(--amber) 60%, transparent); }
 .agent-activity {
   margin: 8px 0 10px;
   font-size: 12.5px;
@@ -527,6 +601,8 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
 .agent-stats div { padding: 4px 6px; border-radius: 6px; background: var(--surface-2); }
 .agent-stats dt { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .agent-stats dd { margin: 0; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.agent-card.waiting .agent-stats div, .agent-card.done .agent-stats div,
+.agent-card.failed .agent-stats div, .agent-card.incomplete .agent-stats div { background: color-mix(in srgb, var(--surface) 70%, transparent); }
 
 /* files */
 
@@ -633,6 +709,10 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
 .edge.claim { stroke-width: 2.5; stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw 0.7s ease-out; }
 .edge.wait { stroke: var(--amber); stroke-width: 2.5; stroke-dasharray: 2 7; animation: march 0.9s linear infinite; }
 .edge.context { stroke-width: 1.5; stroke-dasharray: 4 5; opacity: 0.55; animation: fade-in 0.2s ease-out; }
+/* Working agents: light dots travel along their claims toward the code. */
+.edge.flow { stroke: var(--surface); stroke-width: 1.6; stroke-dasharray: 1.5 11; animation: march-flow 0.8s linear infinite; }
+/* A waiting agent to the agent holding what it waits for. */
+.edge.blocked { stroke: var(--amber); stroke-width: 2.2; stroke-dasharray: 1 6; animation: march-blocked 0.8s linear infinite; }
 
 /* --- side panels ----------------------------------------------------------------- */
 
@@ -812,9 +892,19 @@ pre {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
   100% { box-shadow: 0 0 0 10px transparent; }
 }
+@keyframes march-flow { to { stroke-dashoffset: -12.5; } }
+@keyframes march-blocked { to { stroke-dashoffset: -14; } }
 @keyframes march-try { to { stroke-dashoffset: -6; } }
 @keyframes ping { from { transform: scale(1); opacity: 0.55; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes ring { from { transform: scale(1); opacity: 0.6; } to { transform: scale(1.45); opacity: 0; } }
+@keyframes slide { from { left: -35%; } to { left: 100%; } }
+@keyframes stripes { to { background-position: 14.14px 0; } }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes phase-flash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--phase) 55%, transparent); }
+  100% { box-shadow: 0 0 0 12px transparent; }
+}
 @keyframes landed {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 50%, transparent); }
   100% { box-shadow: 0 0 0 12px transparent; }
@@ -834,7 +924,6 @@ pre {
 @media (max-width: 1240px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
 
 @media (max-width: 860px) {
   .layout { flex-direction: column; overflow: auto; }
