@@ -10,6 +10,9 @@ export type AgentStatus = "running" | "exited" | "incomplete";
 export type Tone = "info" | "warn" | "bad" | "good";
 export type EntityTone = "normal" | "amber" | "red";
 export type MergeStatus = "queued" | "conflict" | "testing" | "accepted" | "rejected";
+/** What an agent is doing now, as the board, the KPIs and the merge graph show it. */
+export type Phase = "working" | "waiting" | "merging" | "done" | "failed" | "incomplete";
+export const PHASES: readonly Phase[] = ["working", "waiting", "merging", "done", "failed", "incomplete"];
 
 export interface Agent {
   id: string;
@@ -18,6 +21,7 @@ export interface Agent {
   color: number; // index into the agent palette, in start order
   returncode?: number;
   waitingFor?: string;
+  waitingHolders?: string[]; // holders when the wait started (the live ones come from claims)
   incompleteReason?: string;
   calls: number;
   tokens: number;
@@ -60,6 +64,7 @@ export interface Merge {
   reason?: string;
   details?: string;
   commit?: string;
+  submittedTs: string;
 }
 
 export interface Case {
@@ -99,6 +104,7 @@ export class DashboardState {
     tokens: 0, cost: 0, unpriced: 0,
   };
   lastEventId = 0;
+  head: string | undefined; // the target branch's commit after the latest merge
   private seq = 0;
 
   apply(event: LoggedEvent): void {
@@ -134,6 +140,47 @@ export class DashboardState {
     return [...this.merges.values()].find(
       (m) => m.agent === agentId && m.status !== "accepted" && m.status !== "rejected",
     );
+  }
+
+  /** Agents holding a claim on the entity ``agentId`` waits for (blocking it). */
+  blockers(agentId: string): string[] {
+    const agent = this.agents.get(agentId);
+    if (!agent?.waitingFor) return [];
+    const holders = this.linksOf(agent.waitingFor).filter((l) => l.claim && l.agent !== agentId).map((l) => l.agent);
+    return holders.length ? holders : (agent.waitingHolders ?? []);
+  }
+
+  /** Agents waiting for something ``agentId`` holds. */
+  blocking(agentId: string): string[] {
+    return [...this.agents.values()].filter((a) => a.id !== agentId && this.blockers(a.id).includes(agentId)).map((a) => a.id);
+  }
+
+  /** Entities ``agentId`` holds a claim on. */
+  held(agentId: string): string[] {
+    return [...this.links.values()].filter((l) => l.agent === agentId && l.claim).map((l) => l.entity);
+  }
+
+  /** Submissions still in the queue, oldest first: the queue merges them in this order. */
+  openMerges(): Merge[] {
+    return [...this.merges.values()].filter((m) => m.status !== "accepted" && m.status !== "rejected");
+  }
+
+  /**
+   * Working until it submits; merging while its work is queued (even after it exits); done only
+   * once it exited and nothing of it is left in the queue; red when it failed or landed nothing.
+   */
+  phase(agent: Agent): Phase {
+    if (agent.status === "incomplete") return "incomplete";
+    if (agent.status === "exited" && agent.returncode !== undefined && agent.returncode !== 0) return "failed";
+    if (agent.waitingFor && agent.status === "running") return "waiting";
+    if (this.pendingMerge(agent.id)) return "merging";
+    return agent.status === "running" ? "working" : "done";
+  }
+
+  phaseCounts(): Record<Phase, number> {
+    const counts = Object.fromEntries(PHASES.map((p) => [p, 0])) as Record<Phase, number>;
+    for (const agent of this.agents.values()) counts[this.phase(agent)] += 1;
+    return counts;
   }
 
   // --- helpers used by the handlers ---------------------------------------------
@@ -222,6 +269,7 @@ const HANDLERS: Partial<Handlers> = {
       if (agent.status !== "incomplete") agent.status = "exited";
       agent.returncode = p.returncode;
       delete agent.waitingFor;
+      delete agent.waitingHolders;
     }
     const ok = p.returncode === 0;
     s.log(ts, [{ agent: p.agent_id }, ` exited (${p.returncode})`], ok ? "info" : "bad", ok ? "check" : "x", p.agent_id);
@@ -276,7 +324,9 @@ const HANDLERS: Partial<Handlers> = {
   ClaimWaiting(s, p, ts) {
     s.counters.waits += 1; // counted when the wait starts, so it shows while it lasts
     s.link(p.agent_id, p.entity_id).waiting = true;
-    s.agent(p.agent_id).waitingFor = p.entity_id;
+    const waiter = s.agent(p.agent_id);
+    waiter.waitingFor = p.entity_id;
+    waiter.waitingHolders = p.holders;
     const place = p.position > 1 ? ` (#${p.position} in line)` : "";
     s.log(
       ts,
@@ -291,7 +341,10 @@ const HANDLERS: Partial<Handlers> = {
       s.prune(link);
     }
     const agent = s.agents.get(p.agent_id);
-    if (agent?.waitingFor === p.entity_id) delete agent.waitingFor;
+    if (agent?.waitingFor === p.entity_id) {
+      delete agent.waitingFor;
+      delete agent.waitingHolders;
+    }
     if (p.outcome === "granted") {
       const waited = `${(p.waited_ms / 1000).toFixed(1)}s`;
       s.log(ts, [{ agent: p.agent_id }, " got ", { entity: p.entity_id }, ` after ${waited}`], "good", "unlock", p.agent_id);
@@ -360,6 +413,7 @@ const HANDLERS: Partial<Handlers> = {
     s.log(ts, ["notice for ", { agent: p.agent_id }, " on ", { entity: p.entity_id }, ` dropped: ${p.reason}`], "info", "bellOff");
   },
   MainUpdated(s, p, ts) {
+    s.head = p.new_commit;
     for (const id of Object.keys(p.changed)) {
       const entity = s.entity(id);
       entity.landed += 1;
@@ -376,6 +430,7 @@ const HANDLERS: Partial<Handlers> = {
       message: p.message,
       status: "queued",
       conflictEntities: [],
+      submittedTs: ts,
     });
     s.agent(p.agent_id).submissions += 1;
     s.log(ts, [{ agent: p.agent_id }, ` submitted "${p.message}"`], "info", "send", p.agent_id);
