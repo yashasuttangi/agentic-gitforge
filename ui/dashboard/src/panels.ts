@@ -1,4 +1,4 @@
-// KPI groups, merge queue and activity feed. Updated in place so changes animate.
+// KPI groups and the activity feed. Updated in place so changes animate.
 
 import { animate } from "motion";
 
@@ -6,7 +6,7 @@ import { agentColor } from "./board";
 import { flash, h, reducedMotion, setText, syncList, toggle } from "./dom";
 import { clockTime, formatCost, formatTokens, shortName } from "./format";
 import { icon, type IconName } from "./icons";
-import type { DashboardState, FeedItem, Merge, Part } from "./state";
+import type { DashboardState, FeedItem, Part } from "./state";
 
 export { formatCost, formatTokens } from "./format";
 
@@ -163,89 +163,6 @@ function updateMetric(cell: Element, m: Metric): void {
   }
   flash(cell, "bump");
   animate(from, m.value, { duration: 0.6, ease: "easeOut", onUpdate: (v) => setText(strong, format(v)) });
-}
-
-// --- merge queue ----------------------------------------------------------------
-
-type StepState = "done" | "active" | "failed" | "pending";
-
-export function renderMerges(root: HTMLElement, countEl: HTMLElement, state: DashboardState): void {
-  const merges = [...state.merges.values()].reverse();
-  setText(countEl, merges.length ? String(merges.length) : "");
-  if (merges.length === 0) {
-    if (!root.querySelector(".empty")) {
-      root.replaceChildren(h("li", { class: "empty", "data-key": "empty" }, icon("merge", 18), "No submissions yet"));
-    }
-    return;
-  }
-  syncList(root, merges, (m) => m.id, () => createMerge(), (node, m) => updateMerge(node, m, state));
-}
-
-function createMerge(): Element {
-  return h("li", { class: "merge" },
-    h("div", { class: "merge-head" }, h("span", { class: "agent-chip" }), h("span", { class: "message" })),
-    h("ol", { class: "steps" }),
-    h("div", { class: "merge-notes" }));
-}
-
-function updateMerge(node: Element, merge: Merge, state: DashboardState): void {
-  const wasAccepted = node.classList.contains("accepted");
-  node.className = `merge ${merge.status}`;
-  if (merge.status === "accepted" && !wasAccepted && node.isConnected) node.classList.add("just-landed");
-  const chip = node.querySelector<HTMLElement>(".agent-chip")!;
-  setText(chip, merge.agent);
-  chip.style.setProperty("--agent", agentColor(state.agents.get(merge.agent)));
-  const message = node.querySelector(".message")!;
-  setText(message, merge.message);
-  message.setAttribute("title", merge.message);
-
-  const steps: { key: string; label: string; state: StepState; icon: IconName }[] = [
-    { key: "queued", label: "Queued", state: "done", icon: "send" },
-    { key: "test", label: mergeStepLabel(merge), state: testStep(merge), icon: "test" },
-    { key: "land", label: "Landed", state: landStep(merge), icon: "merge" },
-  ];
-  syncList(node.querySelector(".steps")!, steps, (s) => s.key,
-    () => h("li", {}, h("span", { class: "step-dot" }), h("span", { class: "step-label" })),
-    (step, s) => {
-      step.className = `step ${s.state}`;
-      const dot = step.querySelector(".step-dot")!;
-      if (dot.getAttribute("data-state") !== s.state) {
-        dot.setAttribute("data-state", s.state);
-        const name: IconName = s.state === "done" ? "check" : s.state === "failed" ? "x" : s.state === "active" ? "spinner" : s.icon;
-        dot.replaceChildren(icon(name, 14));
-      }
-      setText(step.querySelector(".step-label")!, s.label);
-    });
-
-  const notes: string[] = [];
-  if (merge.conflictEntities.length) notes.push(`conflict in ${merge.conflictEntities.map(shortName).join(", ")}`);
-  if (merge.resolved !== undefined) notes.push(merge.resolved ? "resolver fixed it" : "resolver failed");
-  if (merge.testMs !== undefined) notes.push(`tests ${(merge.testMs / 1000).toFixed(1)}s`);
-  if (merge.reason && merge.status === "rejected" && merge.reason !== "tests failed") notes.push(merge.reason);
-  if (merge.commit) notes.push(merge.commit.slice(0, 8));
-  setText(node.querySelector(".merge-notes")!, notes.join(" · "));
-
-  const hasDetails = node.querySelector("details");
-  if (merge.details && !hasDetails) {
-    node.append(h("details", {}, h("summary", {}, "Test output"), h("pre", {}, merge.details)));
-  }
-}
-
-function mergeStepLabel(merge: Merge): string {
-  if (merge.status === "conflict" && merge.resolved === undefined) return "Resolving";
-  return "Tested";
-}
-
-function testStep(merge: Merge): StepState {
-  if (merge.testsPassed === true) return "done";
-  if (merge.testsPassed === false) return "failed";
-  if (merge.status === "rejected") return "failed";
-  return "active";
-}
-
-function landStep(merge: Merge): StepState {
-  if (merge.status === "accepted") return "done";
-  return merge.status === "rejected" ? "failed" : "pending";
 }
 
 // --- activity feed ----------------------------------------------------------------

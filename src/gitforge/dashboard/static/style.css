@@ -667,9 +667,10 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
   letter-spacing: 0;
 }
 .count:empty { display: none; }
-.queue { max-height: 46%; }
+.queue { max-height: 52%; }
 .activity { flex: 1; }
 .merges, .feed { margin: 0; padding: 0 8px 8px; list-style: none; overflow: auto; }
+.merges { padding-top: 2px; }
 
 .empty {
   display: flex;
@@ -680,41 +681,69 @@ h2 .arrow { color: var(--muted); font-weight: 400; }
   font-size: 13px;
 }
 
-.merge {
-  margin: 4px 0;
-  padding: 10px 10px 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-  transition: border-color 0.3s, background 0.3s;
-}
-.merge.accepted { border-color: color-mix(in srgb, var(--green) 35%, var(--border)); }
-.merge.rejected { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
-.merge.just-landed { animation: landed 1.2s ease-out; }
-.merge-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.merge-head .message { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* merge graph (graph.ts): rows in HTML, lanes and nodes in the SVG behind them */
 
-.steps { display: flex; align-items: center; margin: 10px 0 6px; padding: 0; list-style: none; }
-.step { display: flex; align-items: center; gap: 6px; flex: 1; font-size: 11.5px; color: var(--muted); }
-.step:last-child { flex: none; }
-.step:not(:last-child)::after {
-  content: "";
-  flex: 1;
-  height: 2px;
-  margin: 0 8px;
-  border-radius: 2px;
-  background: var(--border);
-  transition: background 0.4s;
+.merges { position: relative; --gutter: 44px; }
+.graph-lines { position: absolute; left: 8px; top: 0; overflow: visible; pointer-events: none; }
+.graph-rows { margin: 0; padding: 0; list-style: none; }
+.graph-row {
+  position: relative;
+  min-height: 34px;
+  padding: 8px 6px 8px var(--gutter);
+  border-radius: 8px;
+  animation: fade-in 0.3s ease-out;
 }
-.step.done:not(:last-child)::after { background: color-mix(in srgb, var(--green) 60%, var(--border)); }
-.step-dot { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--sunken); }
-.step.done { color: var(--text-2); }
-.step.done .step-dot { background: var(--green-soft); color: var(--green); }
-.step.active { color: var(--accent); }
-.step.active .step-dot { background: var(--accent-soft); color: var(--accent); }
-.step.active .step-dot .icon { animation: spin 1s linear infinite; }
-.step.failed { color: var(--red); }
-.step.failed .step-dot { background: var(--red-soft); color: var(--red); }
+.graph-row:hover { background: var(--surface-2); }
+.graph-row.just-landed { animation: landed 1.2s ease-out; }
+.row-line { display: flex; align-items: center; gap: 7px; min-width: 0; height: 18px; }
+.row-title { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-status { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: var(--text-2); }
+.row-icon { display: inline-grid; color: var(--muted); }
+.tone-active .row-icon, .tone-working .row-icon { color: var(--accent); }
+.tone-active .row-icon .icon, .tone-working .row-icon .icon { animation: spin 1s linear infinite; }
+.tone-waiting .row-icon, .tone-waiting .row-text, .tone-conflict .row-icon, .tone-conflict .row-text { color: var(--amber); }
+.tone-waiting .row-icon .icon { animation: flip 2.4s ease-in-out infinite; }
+.tone-landed .row-icon { color: var(--green); }
+.tone-rejected .row-icon, .tone-rejected .row-text { color: var(--red); }
+.tone-queued .row-text { color: var(--muted); }
+.graph-row .merge-notes { margin-top: 2px; }
+.trunk-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--text-2);
+  color: var(--surface);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 18px;
+}
+.row-commit { font-size: 11.5px; color: var(--text-2); }
+.row-meta { font-size: 11.5px; color: var(--muted); }
+.graph-row.head:hover, .graph-row.base:hover { background: transparent; }
+
+.graph-lines path { fill: none; stroke-linecap: round; }
+.graph-lines .trunk { stroke: var(--text-2); stroke-width: 3; }
+.graph-lines .lane { stroke: var(--agent); stroke-width: 2.25; opacity: 0.8; animation: fade-in 0.4s ease-out; }
+.graph-lines .merge-in { stroke: var(--agent); stroke-width: 2.25; }
+.graph-lines .merge-try { stroke: var(--agent); stroke-width: 2; stroke-dasharray: 2 4; opacity: 0.75; }
+.graph-lines .merge-try.active { animation: march-try 0.6s linear infinite; }
+.graph-lines .node { stroke: var(--surface); stroke-width: 2; }
+.graph-lines .node.head { fill: var(--surface); stroke: var(--text-2); stroke-width: 3; }
+.graph-lines .node.base, .graph-lines .node.commit { fill: var(--text-2); }
+.graph-lines .node.landed, .graph-lines .node.active { fill: var(--agent); }
+.graph-lines .node.queued { fill: var(--surface); stroke: var(--agent); }
+.graph-lines .node.working { fill: var(--surface); stroke: var(--agent); stroke-width: 2.5; }
+.graph-lines .node.conflict { fill: var(--amber); }
+.graph-lines .node.rejected { fill: var(--red); }
+.graph-lines .xmark { stroke: #fff; stroke-width: 1.6; }
+.graph-lines .node.clock { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.6; }
+.graph-lines .clock-box { fill: transparent; stroke: none; }
+.graph-lines .clock-line { stroke: var(--amber); stroke-width: 1.6; }
+.graph-lines .clock-hand { transform-box: fill-box; transform-origin: center; animation: spin 2s linear infinite; }
+.graph-lines .ping { fill: var(--agent); stroke: none; transform-box: fill-box; transform-origin: center; animation: ping 1.6s ease-out infinite; }
+.graph-lines .ping.conflict { fill: var(--amber); }
 .merge-notes { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
 .merge-notes:empty { display: none; }
 details { margin-top: 6px; }
@@ -783,6 +812,8 @@ pre {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
   100% { box-shadow: 0 0 0 10px transparent; }
 }
+@keyframes march-try { to { stroke-dashoffset: -6; } }
+@keyframes ping { from { transform: scale(1); opacity: 0.55; } to { transform: scale(2.6); opacity: 0; } }
 @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
 @keyframes landed {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 50%, transparent); }

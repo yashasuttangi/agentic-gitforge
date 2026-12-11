@@ -6,7 +6,8 @@ import { BoardView } from "./board";
 import { h, reducedMotion, setText } from "./dom";
 import { runLabel } from "./format";
 import { hydrateIcons, icon, type IconName } from "./icons";
-import { renderCounters, renderFeed, renderMerges } from "./panels";
+import { MergeGraphView } from "./graph";
+import { renderCounters, renderFeed } from "./panels";
 import { DashboardState } from "./state";
 import type { RunInfo, ServerMessage } from "./types";
 import { mountThemeSwitch } from "../../shared/theme";
@@ -27,11 +28,8 @@ const board = new BoardView($("#board"));
 const runSelect = $<HTMLSelectElement>("#run");
 const status = $("#status");
 const feed = $("#feed");
-const merges = $("#merges");
-if (!reducedMotion()) {
-  autoAnimate(feed, { duration: 220 });
-  autoAnimate(merges, { duration: 220 });
-}
+const mergeGraph = new MergeGraphView($("#merges"));
+if (!reducedMotion()) autoAnimate(feed, { duration: 220 });
 
 let state = new DashboardState();
 let socket: WebSocket | undefined;
@@ -46,7 +44,7 @@ function scheduleRender(): void {
     renderQueued = false;
     board.render(state);
     renderCounters($("#counters"), state);
-    renderMerges(merges, $("#merge-count"), state);
+    mergeGraph.render(state, $("#merge-count"));
     renderFeed(feed, state);
     renderRunMeta();
     if (socket?.readyState === WebSocket.OPEN) setStatus(state.finished ? "finished" : "live");
